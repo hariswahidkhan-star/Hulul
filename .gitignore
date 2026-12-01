@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+*.log
+.env
+.env.*
+!.env.example
+# Source financial workbooks are confidential and must never be committed.
+*.xlsx
+*.xlsm
+*.xls
+test-results/
