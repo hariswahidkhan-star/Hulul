@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowDownLeft, ArrowUpRight, Database, FileClock, Gauge, LayoutDashboard, LayoutGrid, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, Users,
+  ArrowDownLeft, ArrowUpRight, Briefcase, Database, FileText, Wallet, FileClock, Gauge, LayoutDashboard, LayoutGrid, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, Users,
 } from 'lucide-react';
 import { useSession } from '../lib/session';
 import { useTheme } from '../lib/theme';
@@ -10,6 +10,9 @@ export const ICONS: Record<string, (p: { size?: number }) => ReactNode> = {
   ArrowUpRight: (p) => <ArrowUpRight {...p} />,
   ArrowDownLeft: (p) => <ArrowDownLeft {...p} />,
   Gauge: (p) => <Gauge {...p} />,
+  Wallet: (p) => <Wallet {...p} />,
+  FileClock: (p) => <FileText {...p} />,
+  Briefcase: (p) => <Briefcase {...p} />,
 };
 
 export function ModuleIcon({ name, size = 18 }: { name: string; size?: number }) {

@@ -32,7 +32,7 @@ export function summarise(checks: ValidationCheck[]): ValidationReport {
 
 // ---------------------------------------------------------------- Module metadata
 
-export type ModuleId = 'ap-aging' | 'ar-aging' | 'financial-kpis';
+export type ModuleId = 'ap-aging' | 'ar-aging' | 'financial-kpis' | 'cash-flow' | 'unbilled-revenue' | 'projects-poc';
 
 export interface ModuleMeta {
   id: ModuleId;
@@ -62,6 +62,15 @@ export interface DatasetMeta {
   validationStatus: 'pass' | 'warn' | 'fail';
   notes: string | null;
   headline: Headline[];
+}
+
+export interface CrossCheck {
+  /** Shared key, e.g. "unbilled-balance@2026-10": values with the same key from different dashboards should agree. */
+  key: string;
+  label: string;
+  period: string;
+  value: number;
+  source: string;
 }
 
 export interface Headline {
@@ -188,4 +197,143 @@ export interface KpiDataset {
   workbookKpiPeriod: string | null;
 }
 
-export type AnyDataset = ApDataset | ArDataset | KpiDataset;
+// ---------------------------------------------------------------- Unbilled revenue
+
+export interface UnbilledRow {
+  account: string;
+  glName: string;
+  type: string;
+  subType: string;
+  project: string;
+  wbs: string;
+  customer: string;
+  docNumber: string;
+  docType: string;
+  postingDate: string | null;
+  period: MonthKey | null;
+  text: string;
+  /** Ledger amount (revenue account: credit is negative). */
+  amount: number;
+  /** Ledger amount split by aging bucket (keys align with UnbilledDataset.buckets). */
+  buckets: Record<string, number>;
+}
+
+export interface UnbilledDataset {
+  kind: 'unbilled-revenue';
+  currency: string;
+  asAt: string | null;
+  buckets: string[];
+  rows: UnbilledRow[];
+}
+
+// ---------------------------------------------------------------- Cash flow
+
+export interface CashLine {
+  label: string;
+  values: (number | null)[];
+}
+
+export interface CashTx {
+  kind: 'receipt' | 'payment';
+  category: string;
+  month: MonthKey;
+  date: string | null;
+  counterparty: string;
+  /** Positive = cash in (receipts) / cash out (payments). */
+  amount: number;
+  docNumber: string;
+  docType: string;
+  text: string;
+}
+
+export interface CashFlowDataset {
+  kind: 'cash-flow';
+  currency: string;
+  title: string;
+  months: MonthKey[];
+  status: ('Actual' | 'Forecast')[];
+  opening: number[];
+  closing: number[];
+  receipts: CashLine[];
+  payments: CashLine[];
+  transactions: CashTx[];
+  bank: { title: string; items: { label: string; amount: number | null; balance: number | null }[] } | null;
+  collections: { title: string; rows: { customer: string; project: string; expectedDate: string; received: number; forecast: number; total: number; comments: string }[] } | null;
+  vendorPayments: { title: string; rows: { vendor: string; status: string; priorityDate: string; paid: number; priority1: number; priorityOther: number; payable: number; comments: string }[] } | null;
+  unbilledSchedule: {
+    title: string;
+    billingPeriods: string[];
+    collectionPeriods: string[];
+    rows: { customer: string; amount: number; billingDate: string; remarks: string; billing: number[]; collection: number[] }[];
+  } | null;
+}
+
+// ---------------------------------------------------------------- Projects / POC
+
+export interface PocProject {
+  lifecycle: string;
+  group: string;
+  status: string;
+  id: string;
+  region: string;
+  category: string;
+  customerNo: string;
+  customer: string;
+  name: string;
+  baseContract: number;
+  variation: number;
+  contractValue: number;
+  estCost: number;
+  eacCost: number;
+  costToPrevMonth: number;
+  actualCostMonth: number;
+  accrualReversalMonth: number;
+  manpowerMonth: number;
+  accruedMonth: number;
+  accruedBalance: number;
+  revenueToPrevMonth: number;
+  billedToPrevMonth: number;
+  billedMonth: number;
+  unbilledPrevMonth: number;
+  pmPoc: number | null;
+  pmComments: string;
+  startDate: string | null;
+  endDate: string | null;
+  monthlyCost: number[];
+  monthlyRevenue: number[];
+  cost2025Closing: number;
+  revenue2025Closing: number;
+  /** Workbook deviations from the standard POC formulas (typed values / manual adjustments), carried explicitly. */
+  pocOverride: number | null;
+  costAdjustment: number;
+  revenueAdjustment: number;
+  unbilledAdjustment: number;
+  overrides: { field: string; formula: string; workbookValue: number; standardValue: number }[];
+}
+
+export interface PnlLine {
+  label: string;
+  isPct: boolean;
+  /** Values keyed by measure id (mBudget, mForecast, mActual, mPY, cBudget, cForecast, cActual, cPY, yBudget, yActual, yRemaining, yTotal, yPY). */
+  v: Record<string, number | null>;
+}
+
+export interface PocDataset {
+  kind: 'projects-poc';
+  currency: string;
+  month: MonthKey;
+  months: MonthKey[];
+  projects: PocProject[];
+  pnl: PnlLine[];
+  streamsRevenue: PnlLine[];
+  streamsCost: PnlLine[];
+  segments: { label: string; monthly: Record<string, number | null>; cumulative: Record<string, number | null> }[];
+  segmentColumns: string[];
+  scenarios: {
+    downPct: number;
+    upPct: number;
+    lines: { label: string; budget: number | null; actual: number | null; forecast: number | null }[];
+  } | null;
+}
+
+export type AnyDataset = ApDataset | ArDataset | KpiDataset | UnbilledDataset | CashFlowDataset | PocDataset;

@@ -307,9 +307,13 @@ export function parseKpi(wb: ExcelJS.Workbook): ParseOutcome<KpiDataset> {
         { label: 'Return on equity', value: lk.roe, format: 'pct' as const, caption: latest.label },
       ]
     : [];
+  const crossChecks = periods
+    .filter((p) => p.kind === 'ytd' && p.month && p.inputs.contractAssets != null)
+    .map((p) => ({ key: `unbilled-balance@${p.month}`, label: 'Unbilled revenue balance', period: p.month!, value: p.inputs.contractAssets!, source: `KPI input table — contract assets (${p.label})` }));
   return {
     data: ds,
     headline,
+    crossChecks,
     checks,
     rowCount: periods.length + channels.length * 3,
     periodLabel: periods.filter((p) => p.kind === 'ytd').map((p) => p.label).pop() ?? periods.map((p) => p.label).join(', '),

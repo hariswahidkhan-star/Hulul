@@ -4,11 +4,11 @@
  */
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import type { DatasetMeta, ModuleId, ValidationReport } from '../shared/types';
+import type { CrossCheck, DatasetMeta, ModuleId, ValidationReport } from '../shared/types';
 import { summarise } from '../shared/types';
 import { audit, db, nowIso } from './db';
 import { loadWorkbook } from './excel';
-import { getModule } from './modules/registry';
+import { getModule, runParser } from './modules/registry';
 import { ParseError } from './modules/checks';
 
 interface DatasetRow {
@@ -64,17 +64,19 @@ export async function ingest(moduleId: string, fileName: string, buf: Buffer, us
   if (buf.length < 4 || !buf.subarray(0, 4).equals(ZIP_MAGIC)) throw new UploadError('The file is not a valid Excel workbook (.xlsx/.xlsm).');
 
   return serial(async () => {
-    let wb;
-    try {
-      wb = await loadWorkbook(buf);
-    } catch (e) {
-      throw new UploadError(`The workbook could not be read: ${(e as Error).message}`);
-    }
     let outcome;
     try {
-      outcome = mod.parse(wb);
+      outcome = await runParser(mod, buf, async (b) => {
+        try {
+          return await loadWorkbook(b);
+        } catch (e) {
+          throw new UploadError(`The workbook could not be read: ${(e as Error).message}`);
+        }
+      });
     } catch (e) {
       if (e instanceof ParseError) throw new UploadError(e.message, 422, summarise(e.checks));
+      if (e instanceof UploadError) throw e;
+      if (/zip|end of central directory|corrupt/i.test((e as Error).message)) throw new UploadError(`The workbook could not be read: ${(e as Error).message}`);
       throw e;
     }
     const report = summarise(outcome.checks);
@@ -83,12 +85,12 @@ export async function ingest(moduleId: string, fileName: string, buf: Buffer, us
     const info = db
       .prepare(
         `INSERT INTO datasets (module_id, version, file_name, file_size, file_sha256, status, period_label, row_count, uploaded_by, uploaded_at,
-          validation_status, validation_json, data_gz, source_gz, notes, headline_json)
-         VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          validation_status, validation_json, data_gz, source_gz, notes, headline_json, crosscheck_json)
+         VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         mod.id, version, fileName, buf.length, sha, outcome.periodLabel, outcome.rowCount, user, nowIso(), report.status,
-        JSON.stringify(report), gzipSync(JSON.stringify(outcome.data)), gzipSync(buf), notes ?? null, JSON.stringify(outcome.headline),
+        JSON.stringify(report), gzipSync(JSON.stringify(outcome.data)), gzipSync(buf), notes ?? null, JSON.stringify(outcome.headline), JSON.stringify(outcome.crossChecks ?? []),
       );
     audit(user, 'dataset.upload', `${mod.id} v${version}`, `${fileName} — validation ${report.status} (${report.summary.pass} pass, ${report.summary.warn} warn, ${report.summary.fail} fail)`);
     return { meta: getMeta(Number(info.lastInsertRowid))!, report };
@@ -150,6 +152,12 @@ export function publish(id: number, user: string, acknowledgeFailures: boolean):
   }
   audit(user, meta.status === 'archived' ? 'dataset.rollback' : 'dataset.publish', `${meta.moduleId} v${meta.version}`, acknowledgeFailures && meta.validationStatus === 'fail' ? 'Published with acknowledged validation failures' : undefined);
   return getMeta(id)!;
+}
+
+/** Cross-dashboard figures from every published dataset. */
+export function publishedCrossChecks(): (CrossCheck & { moduleId: string; version: number })[] {
+  const rows = db.prepare("SELECT module_id, version, crosscheck_json FROM datasets WHERE status = 'published'").all() as { module_id: string; version: number; crosscheck_json: string }[];
+  return rows.flatMap((r) => (JSON.parse(r.crosscheck_json || '[]') as CrossCheck[]).map((c) => ({ ...c, moduleId: r.module_id, version: r.version })));
 }
 
 export function unpublish(id: number, user: string): DatasetMeta {

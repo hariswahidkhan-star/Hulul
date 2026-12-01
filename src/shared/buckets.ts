@@ -30,6 +30,9 @@ export function parseBucket(raw: string): BucketDef | null {
   if ((m = t.match(/^(\d+)\s*D?\s*\+$/i))) {
     return { key: raw, label: `${m[1]}+ days`, from: Number(m[1]), to: null };
   }
+  if ((m = t.match(/^>\s*(\d+)\s*(?:D|days)?$/i))) {
+    return { key: raw, label: `Over ${m[1]} days`, from: Number(m[1]) + 1, to: null };
+  }
   if ((m = t.match(/^over\s+(\d+)\s*days?$/i))) {
     return { key: raw, label: `Over ${m[1]} days`, from: Number(m[1]) + 1, to: null };
   }
@@ -61,6 +64,14 @@ export const AP_GROUPS: BucketGroup[] = [
   { label: '181–360 days', from: 181, to: 360 },
   { label: '361–720 days', from: 361, to: 720 },
   { label: '721+ days', from: 721, to: null },
+];
+
+/** Unbilled revenue grouping (source buckets: 0-30, 31-60, 61-90, 91-120, 120-365, 366-730, >730). */
+export const UNBILLED_GROUPS: BucketGroup[] = [
+  { label: 'Up to 90 days', from: 0, to: 90 },
+  { label: '91–365 days', from: 91, to: 365 },
+  { label: '366–730 days', from: 366, to: 730 },
+  { label: 'Over 730 days', from: 731, to: null },
 ];
 
 /** AR summary grouping as used on "AR Dashboards Working" rows 41–43. */

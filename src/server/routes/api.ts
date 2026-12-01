@@ -7,7 +7,7 @@ import {
   sessionToken, setSessionCookie, validatePasswordStrength, verifyPassword,
 } from '../auth';
 import { audit, db, DEFAULT_SETTINGS, getSettings, nowIso } from '../db';
-import { getDataGz, getMeta, getReport, getSource, ingest, listDatasets, publish, publishedFor, remove, unpublish, UploadError } from '../datasets';
+import { getDataGz, getMeta, getReport, getSource, ingest, listDatasets, publish, publishedCrossChecks, publishedFor, remove, unpublish, UploadError } from '../datasets';
 
 export const api = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024, files: 1 } });
@@ -130,6 +130,27 @@ admin.get('/overview', (_req, res) => {
     users,
     recent,
   });
+});
+
+/**
+ * Cross-dashboard consistency: the same figure reported by different published datasets
+ * (e.g. the unbilled revenue balance appears in the KPI, POC, cash-flow and unbilled-ledger workbooks).
+ */
+admin.get('/consistency', (_req, res) => {
+  const all = publishedCrossChecks();
+  const byKey = new Map<string, typeof all>();
+  for (const c of all) {
+    if (!byKey.has(c.key)) byKey.set(c.key, []);
+    byKey.get(c.key)!.push(c);
+  }
+  const groups = Array.from(byKey.entries())
+    .map(([key, items]) => {
+      const values = items.map((i) => i.value);
+      const spread = Math.max(...values) - Math.min(...values);
+      return { key, label: items[0].label, period: items[0].period, items, spread, status: items.length < 2 ? 'single' : spread <= 1 ? 'agree' : 'differ' };
+    })
+    .sort((a, b) => b.period.localeCompare(a.period));
+  res.json({ groups });
 });
 
 admin.get('/datasets', (req, res) => res.json({ datasets: listDatasets(str(req.query.module) || undefined) }));

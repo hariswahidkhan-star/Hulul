@@ -186,3 +186,38 @@ export function heatColor(value: number, max: number, dark: boolean): string | u
   const alpha = 0.06 + r * (dark ? 0.5 : 0.42);
   return dark ? `rgba(77,138,240,${alpha.toFixed(3)})` : `rgba(37,125,224,${alpha.toFixed(3)})`;
 }
+
+/** Grouped vertical bars for 1–4 categorical series (fixed slot order: colour follows the series). */
+export function groupedBarsOption(
+  t: ChartTokens,
+  categories: string[],
+  series: { name: string; values: number[]; slot?: number }[],
+  opts: { currency?: string; clickHint?: string; format?: 'amount' | 'count' } = {},
+): EChartsCoreOption {
+  const cur = opts.currency ?? 'SAR';
+  const fv = (v: number) => (opts.format === 'count' ? v.toLocaleString('en-US') : `${cur} ${fmtAmount(v, 0)}`);
+  return {
+    grid: { left: 8, right: 8, top: series.length > 1 ? 36 : 16, bottom: 4, containLabel: true },
+    legend: series.length > 1 ? { top: 0, left: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: t.textMuted, fontSize: 12 } } : undefined,
+    tooltip: {
+      ...tooltipBase(t),
+      trigger: 'axis',
+      axisPointer: { type: 'shadow', shadowStyle: { color: t.grid + '88' } },
+      formatter: (ps: { seriesName: string; color: string; value: number; axisValueLabel: string }[]) => {
+        let html = `<div style="font-weight:600;margin-bottom:4px">${esc(ps[0]?.axisValueLabel ?? '')}</div>`;
+        for (const p of ps) html += `<div style="display:flex;gap:16px;justify-content:space-between">${swatch(p.color)}<span style="flex:1">${esc(p.seriesName)}</span><b>${fv(p.value)}</b></div>`;
+        return html + (opts.clickHint ? `<div style="color:${t.textMuted};font-size:11px;margin-top:4px">${opts.clickHint}</div>` : '');
+      },
+    },
+    xAxis: { type: 'category', data: categories, ...axisBase(t), splitLine: { show: false }, axisLabel: { ...axisBase(t).axisLabel, hideOverlap: true } },
+    yAxis: { type: 'value', ...axisBase(t), axisLine: { show: false }, axisLabel: { ...axisBase(t).axisLabel, formatter: (v: number) => (opts.format === 'count' ? String(v) : fmtCompact(v)) } },
+    series: series.map((s, i) => ({
+      name: s.name,
+      type: 'bar',
+      data: s.values.map((v) => ({ value: v, itemStyle: { borderRadius: v >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4] } })),
+      barMaxWidth: series.length > 1 ? 16 : 26,
+      barGap: '12%',
+      itemStyle: { color: t.series[s.slot ?? i] },
+    })),
+  };
+}

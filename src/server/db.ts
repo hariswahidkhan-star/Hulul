@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS datasets (
   source_gz BLOB NOT NULL,
   notes TEXT,
   headline_json TEXT NOT NULL DEFAULT '[]',
+  crosscheck_json TEXT NOT NULL DEFAULT '[]',
   UNIQUE (module_id, version)
 );
 CREATE INDEX IF NOT EXISTS idx_datasets_module ON datasets(module_id, status);
@@ -86,6 +87,12 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 `);
+
+// Lightweight migrations for databases created by earlier versions.
+const datasetCols = new Set((db.prepare('PRAGMA table_info(datasets)').all() as { name: string }[]).map((c) => c.name));
+for (const [col, ddl] of [['headline_json', "TEXT NOT NULL DEFAULT '[]'"], ['crosscheck_json', "TEXT NOT NULL DEFAULT '[]'"]] as const) {
+  if (!datasetCols.has(col)) db.exec(`ALTER TABLE datasets ADD COLUMN ${col} ${ddl}`);
+}
 
 // Ensure every registered module has a dashboard configuration row.
 const insertDash = db.prepare('INSERT OR IGNORE INTO dashboards (module_id, title, description, enabled, sort_order) VALUES (?, ?, ?, 1, ?)');

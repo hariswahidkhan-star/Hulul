@@ -3,9 +3,9 @@
 Enterprise financial dashboards built from the company's Excel reporting workbooks, with an
 administration panel for managing source data, dashboards and users.
 
-**Live modules:** Accounts Payable Aging · Accounts Receivable Aging · Financial KPIs.
-The architecture is modular, so more dashboards (cash flow, unbilled revenue, POC/backlog, …) can be added without
-redeveloping the platform.
+**Live modules:** Accounts Payable Aging · Accounts Receivable Aging · Financial KPIs · Cash Flow ·
+Unbilled Revenue Aging · Projects & POC (portfolio and P&L performance). The architecture is modular, so further
+dashboards can be added without redeveloping the platform.
 
 ---
 
@@ -65,6 +65,9 @@ src/
     engines/ap.ts         AP calculation engine (reproduces the AP workbook formulas)
     engines/ar.ts         AR calculation engine
     engines/kpi.ts        KPI ratio + channel budget/actual/forecast engine
+    engines/cashflow.ts   Cash-flow statement, ledgers and pipelines
+    engines/unbilled.ts   Unbilled revenue aging (ledger level)
+    engines/poc.ts        Project POC revenue recognition, portfolio roll-ups, scenario model
     export.ts             Excel report builder (ExcelJS), shared so exports are testable
     buckets.ts, util.ts   Aging bucket parsing/grouping, month keys, formatting
     modules.ts, types.ts  Module catalogue and data contracts
@@ -96,7 +99,7 @@ whenever a filter changes. No figure is hard-coded.
 ### Adding a new dashboard
 
 1. Add metadata to `src/shared/modules.ts` and the id to `ModuleId` in `src/shared/types.ts`.
-2. Write a parser in `src/server/modules/<id>.ts` that returns `{ data, checks, rowCount, periodLabel, headline }`. Reconcile against the workbook's own report cells wherever possible.
+2. Write a parser in `src/server/modules/<id>.ts` that returns `{ data, checks, rowCount, periodLabel, headline, crossChecks? }`. Reconcile against the workbook's own report cells wherever possible. Use `parse(workbook)` normally, or `parseBuffer(buffer)` to stream very large workbooks, as the Unbilled Revenue module does.
 3. Register the parser in `src/server/modules/registry.ts`.
 4. Write the engine in `src/shared/engines/<id>.ts` (pure functions: dataset + filters → view model).
 5. Create the page in `src/client/dashboards/` and add one line to `DASHBOARDS` in `src/client/App.tsx`.
@@ -110,7 +113,7 @@ audit trail all work for the new module automatically.
 
 | Area | What it does |
 |---|---|
-| **Control centre** | Live version, period and validation status per dashboard; recent activity |
+| **Control centre** | Live version, period and validation status per dashboard; recent activity; **cross-dashboard consistency**, which compares the same figure reported by different workbooks (e.g. the unbilled revenue balance in the KPI, POC, cash-flow and unbilled-ledger workbooks) |
 | **Data sources** | Upload a workbook (drag and drop) → automatic parsing, validation and reconciliation → review the report → preview the dashboard on the draft → publish. Every version is kept: restore (roll back), withdraw, download the original workbook, or delete drafts |
 | **Dashboards** | Enable or disable dashboards, rename them, edit descriptions, set the navigation order |
 | **Users & access** | Add users (administrator / viewer), enable or disable them, reset passwords (forces a change at next sign-in) |
@@ -135,10 +138,16 @@ npm test
 ```
 
 To also run the reconciliation tests, point `HULUL_FIXTURES` at a folder containing the source
-workbooks (named `ap*.xlsx`, `ar*.xlsm`, `kpi*.xlsx`):
+workbooks (named `ap*.xlsx`, `ar*.xlsm`, `kpi*.xlsx`, `cf*.xlsx`, `unbilled*.xlsx`, `poc*.xlsx`):
 
 ```bash
 HULUL_FIXTURES=/secure/workbooks npm test
+```
+
+The browser functional suite runs against a running server with the workbooks published:
+
+```bash
+E2E_BASE_URL=http://localhost:4000 E2E_ADMIN_EMAIL=admin@company.com E2E_ADMIN_PASSWORD='…' HULUL_FIXTURES=/secure/workbooks npm run test:e2e
 ```
 
 ## Data protection

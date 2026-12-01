@@ -11,6 +11,9 @@ import ChangePassword from './pages/ChangePassword';
 const ApDashboard = lazy(() => import('./dashboards/ApDashboard'));
 const ArDashboard = lazy(() => import('./dashboards/ArDashboard'));
 const KpiDashboard = lazy(() => import('./dashboards/KpiDashboard'));
+const CashFlowDashboard = lazy(() => import('./dashboards/CashFlowDashboard'));
+const UnbilledDashboard = lazy(() => import('./dashboards/UnbilledDashboard'));
+const PocDashboard = lazy(() => import('./dashboards/PocDashboard'));
 const AdminOverview = lazy(() => import('./pages/admin/Overview'));
 const DataSources = lazy(() => import('./pages/admin/DataSources'));
 const DatasetDetail = lazy(() => import('./pages/admin/DatasetDetail'));
@@ -26,6 +29,9 @@ const DASHBOARDS: Record<string, LazyExoticComponent<ComponentType>> = {
   'ap-aging': ApDashboard,
   'ar-aging': ArDashboard,
   'financial-kpis': KpiDashboard,
+  'cash-flow': CashFlowDashboard,
+  'unbilled-revenue': UnbilledDashboard,
+  'projects-poc': PocDashboard,
 };
 
 function RequireAuth({ children, admin }: { children: ReactNode; admin?: boolean }) {

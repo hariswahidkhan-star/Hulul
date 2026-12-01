@@ -6,7 +6,9 @@ Every figure below was verified in three ways:
 
 1. **Automated reconciliation** that runs on every upload. It compares the platform engine with the evaluated cells of the uploaded workbook's own report sheets.
 2. **Unit and reconciliation tests** (`npm test`). They assert the October figures to the cent (KPIs to 12 decimal places).
-3. **A browser functional suite.** It drives the production build: filters, combined filters, search, sort, drill-down, Excel downloads (re-opened and compared with the screen), the admin flow, access control and mobile layout. Result: **46 of 46 checks passed**.
+3. **A browser functional suite.** It drives the production build: filters, combined filters, search, sort, drill-down, Excel downloads (re-opened and compared with the screen), the admin flow, access control and mobile layout. Result: **73 of 73 checks passed** across all six dashboards.
+
+Unit and reconciliation tests: **35 of 35 passed** (`npm test` with `HULUL_FIXTURES`).
 
 ---
 
@@ -55,6 +57,61 @@ Every figure below was verified in three ways:
 | Outstanding | Input-table rows for 2023–2025 and Material COGS are typed-in values in the workbook. They are ingested as supplied |
 | Status | **Complete — tested** |
 
+## 4. Cash Flow
+
+| Item | Detail |
+|---|---|
+| Source file | `V.3 - Cash Flow 08022026 - Copy.xlsx` (29 sheets, 13 visible) |
+| Worksheets used | DB - CF 4 CEO (statement, bank position, collection and payment pipelines, unbilled and expected billing/collection schedule) · A. Receipts 2026 (554 receipts) · A. Payments_2026 (1,163 payments) |
+| Worksheets reviewed, not used | The AR Ageing, Customer Ageing, Vendor Ageing and Retention tabs duplicate the AR and AP modules; the hidden working tabs (SUMMARY, Sheet1/2, projections) feed the CEO sheet only through cells that are already ingested |
+| Calculations implemented | Receipts and payments by category and month (`−SUMIFS` over the ledgers) · totals · net = receipts − payments · cumulative net from January · closing = opening + net · opening = prior closing · bank position (opening + receipts − payments) · pipeline and schedule totals |
+| Filters (all tested) | Month range · receipt categories · payment categories · transaction type · search · Reset. Category filters show "opening + net of selected lines" |
+| Charts, KPIs, drill-down | 5 KPI cards · receipts vs payments by month (click → that month's transactions) · closing balance trend · receipts and payments by category (click → transactions and counterparties) · full statement table with clickable lines · transactions explorer · current-month bank position, collections and vendor payment pipelines · billing outlook (expected billing vs collection by period) |
+| Excel export | 10 sheets: Summary, Cash Flow Statement, Monthly Summary, Receipts/Payments by Category, Transactions, Collections Pipeline, Vendor Payments Pipeline, Billing Outlook, Bank Position. Verified closing balance 3,776,686.54 |
+| Reconciliation | **8 checks pass, 0 fail.** **138 of 138** ledger-sourced statement cells equal the ledgers · 12 months × 4 identities · 11 month-to-month links · bank block · collections total 11,048,935.11 · unbilled schedule 56,866,760.37 |
+| Source-workbook issues found | (1) November GOSI is `=110203.54*0`, so a value is zeroed. (2) The bank block's closing balance (2,452,187.04) is 0.50 above the statement's December opening. (3) Five unbilled-schedule lines have amounts but no customer name. (4) 36 non-zero statement cells are typed or come from the pipeline and forecast blocks rather than the ledgers (by design; carried as evaluated) |
+| Status | **Complete — tested** |
+
+## 5. Unbilled Revenue Aging
+
+| Item | Detail |
+|---|---|
+| Source file | `Un-billed Revenue Ageing 31 Jul 2026.xlsx` (18 MB; ledger sheet declares ~932,000 formatted rows, 1,315 contain data) |
+| Worksheets reviewed | Unbilled revenue_Data Jul 26 (ledger, 41 columns, 7 aging columns) · Summary Ageing 31 Jul 2026 (pivot) |
+| Ingestion | Streaming reader (1.3 s, ~70 MB) instead of a full load (3.7 GB) |
+| Calculations implemented | Pivot reproduction: Σ amount and Σ each aging column by customer · unbilled balance = −ledger amount (credit convention), stated on screen and in exports · groupings ≤90 / 91–365 / 366–730 / >730 · over-365 balance · net-unbilled vs billed-ahead positions · by project (WBS) · by posting month |
+| Filters (all tested) | Customer · project (WBS) · aging bucket · type · document type · posting period from/to · search · Reset |
+| Charts, KPIs, drill-down | 5 KPI cards · aging profile (click filters bucket) · top 10 customers (click → drill-down) · balance by posting month (click → period) · customer / project / ledger tables · customer and project drawers with entries |
+| Excel export | Summary, Customer Aging, Project Aging, Aging Buckets, By Posting Period, Ledger Detail (ledger amount, balance and per-bucket split). Verified with a customer filter: export = dashboard = 28,632,522.09 |
+| Reconciliation | **7 checks pass, 0 fail.** Ledger total −53,830,275.77 = pivot grand total = footer line · 53 customer rows agree · each entry's bucket split equals its amount |
+| Source-workbook issues found | (1) **The summary pivot is stale.** Its grand total agrees, but three bucket columns differ (e.g. >730 days: pivot −20.11M vs ledger −20.42M), so it wasn't refreshed after the aging columns changed. (2) "Asad Al Khalij" and "ASAD AL KHALIJ" appear as two customers. (3) The control figure under the pivot (53,830,277.33) is 1.56 off |
+| Status | **Complete — tested** |
+
+## 6. Projects & POC (portfolio and P&L performance)
+
+| Item | Detail |
+|---|---|
+| Source file | `POC (31.10.2026) with Analysis.xlsx` (23 sheets) |
+| Worksheets used | Project Controls Sheet_All (197 projects, 183 columns) · Summary · Varaince Analysis · Income Statement_2026 |
+| Worksheets reviewed, not used | Backlog, Budget/Actual/Forecast 2026, Actual 2024/2025, projections and billing/material/timesheet working tabs. They feed the register and P&L through cells already ingested |
+| Calculations implemented | Cost to date `AG+AH+AI+AJ+AK` · POC % `AL/U` · revenue recognised `IF(POC<100%, POC×M, M)` · billed `AY+AZ` · unbilled `AW−BB` · unbilled movement · revenue booked for the month (billed + unbilled movement, as the Summary and P&L use) · POC revenue movement `AW−AV` · budget and EAC margins · remaining contract value · roll-ups by status group, region and category · monthly POC revenue and cost · P&L month / YTD / full-year (budget, forecast, actual, PY, variances with the workbook's sign convention) · revenue and cost by stream · region and business segments · scenario model with adjustable percentages |
+| Header mapping | Register columns are found by date-format-aware header patterns, so next month's re-labelled headers still map |
+| Filters (all tested) | Status group · status · region · category · customer · POC band · search; P&L view (month / YTD / full year) · scenario −% / +% |
+| Charts, KPIs, drill-down | Portfolio KPIs · revenue vs billed by region · POC distribution (click filters) · top unbilled projects (click → project) · monthly POC revenue and cost · category table · project register · project drawer (contract, cost, margins, workbook adjustments, monthly recognition, PM comments); P&L KPIs · revenue by stream · GP by stream · income statement · stream tables · segments · scenarios |
+| Excel export | Portfolio: Summary, Projects, By Group/Region/Category, Monthly Recognition, Adjustments. P&L: P&L, Revenue/Cost by Stream, Segments, Scenarios. Verified open-project unbilled 52,906,014.96 in both the summary and the project sheet |
+| Reconciliation | **17 checks pass, 0 fail.** 197 projects × 5 computed fields · Summary rows for all three groups (billed, unbilled, revenue, cost, accrual) · totals: unbilled 56,866,760.37, billed 237,654,428.07, cost 203,177,397.63 · revenue streams sum to total (13 measures) · scenarios 14 of 14 (−5% revenue 106,829,055.44; +5% PBZ 9,899,446.97) |
+| Source-workbook issues found | (1) **P-177's unbilled formula subtracts five typed adjustments** (`=AW33−BB33−97546.34−529483.24−44237.93−277009.48−956369.33`). (2) **P-177-01's POC % is typed as 0** instead of the formula. (3) Two definitions of "revenue for the month" (Summary/P&L vs register column AX) differ by 956,369.32 because of item (1). (4) Two projects have no EAC estimate, so the formula recognises 100% of contract value. (5) Seven projects have cost above EAC. (6) Scenario operating expenses assume exactly 10 elapsed months (`YTD/10×2`). (7) The prior-year monthly "Projects" revenue is negative because 2025 data was reclassified between streams. Items 1–2 are carried as explicit, visible adjustments so the totals equal the workbook |
+| Status | **Complete — tested** |
+
+## Cross-dashboard consistency
+
+The admin control centre compares the same figure across published workbooks:
+
+| Figure | Period | Values | Finding |
+|---|---|---|---|
+| Unbilled revenue balance | Oct-2026 | KPI 56,866,979.15 · POC 56,866,760.37 · Cash Flow 56,866,760.37 | KPI workbook is **218.78 higher** than POC and Cash Flow (which agree) |
+| Unbilled revenue balance | Jul-2026 | KPI 53,830,277.33 · Unbilled ledger 53,830,275.77 | KPI workbook is 1.56 higher (same as the pivot's control cell) |
+
 ---
 
 ## Platform and admin panel
@@ -65,11 +122,13 @@ Every figure below was verified in three ways:
 | Roles | Viewer blocked from admin pages and admin API (403); admin cannot demote or disable themselves; at least one admin is always kept |
 | Data sources | Upload via UI → parse → validation report → publish → version history (v2 Live, v1 Archived) → rollback to v1 → invalid file rejected with message; source workbook download |
 | Dashboards config | Disable → removed from navigation; re-enable; rename and reorder |
-| Responsiveness | 1440 px desktop and 390 px phone, no horizontal page overflow on any page |
+| Responsiveness | 1440 px desktop and 390 px phone; no horizontal page overflow on any of the 11 pages |
+| Large files | 18 MB / 932k-row workbook ingested by streaming in about 1.3 s |
 | Errors | No uncaught browser errors across the full suite |
 
-## Queued for the next phase
+## Outstanding
 
-Received, but not yet analysed or built: **Cash Flow (V.3)**, **Unbilled Revenue Ageing (31 Jul 2026)** and
-**POC (31.10.2026) with Analysis**. Each will follow the same process: full workbook review → parser with
-reconciliation → engine → dashboard → completion report.
+None of the supplied workbooks are outstanding. Decisions for Finance:
+- Whether the platform should keep its corrected logic where the source workbooks are defective (AP top 10 per vendor, AR retention aging) or mirror the Excel exactly.
+- Whether the P-177 manual unbilled adjustments and the P-177-01 typed POC % are intended.
+- The 218.78 difference between the KPI workbook's October contract assets and the POC register.

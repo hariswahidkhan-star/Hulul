@@ -145,6 +145,77 @@ function sheetTotal(wb, sheet, header) {
   ok('KPI export GP% key figure', Math.abs(keyFigure(wb, 'Gross profit margin %') - 0.360235470256227) < 1e-9);
   ok('KPI export channel YTD total = Working!D22:D26', Math.abs(sheetTotal(wb, 'Channel YTD', 'Revenue actual') - 91278348.11) < 0.01);
 
+
+  // ---------------- Cash flow
+  await page.goto(B + '/d/cash-flow'); await page.waitForSelector('.kpi-exact');
+  ok('CF opening Jan = workbook C7', Math.abs(await kpiExact(page, 'Opening balance Jan-26') - 2311210.47) < 0.01);
+  ok('CF closing Dec = workbook N10', Math.abs(await kpiExact(page, 'Closing balance Dec-26') - 3776686.54) < 0.01);
+  await selectField(page, 'To month', '2026-06');
+  ok('CF month range recalculates closing (Jun = H10)', Math.abs(await kpiExact(page, 'Closing balance Jun-26') - 2581781.34) < 0.01);
+  ok('CF range receipts = Σ Jan–Jun (H41)', Math.abs(await kpiExact(page, 'Receipts') - 47981974.0) < 1);
+  await page.click('button:has-text("Reset")');
+  await pickMulti(page, 'Receipt categories', 'Receipts From Projects');
+  ok('CF category filter → receipts = row 23 total', Math.abs(await kpiExact(page, 'Receipts') - 82179912) < 5);
+  await page.click('button:has-text("Reset")');
+  await page.locator('table.dt tbody tr', { hasText: 'Gosi' }).first().click();
+  await page.waitForSelector('.drawer');
+  ok('CF statement line drill-down opens transactions', (await page.locator('.drawer .kpi').count()) === 3);
+  await page.keyboard.press('Escape');
+  await page.click('.seg button:has-text("Transactions")');
+  ok('CF transactions tab lists ledger rows', (await page.locator('.table-tools .muted').first().innerText()).includes('1,717'));
+  await page.click('.seg button:has-text("Current month")');
+  ok('CF current-month position shows bank & pipelines', (await page.locator('text=Opening Balance — SNB').count()) > 0);
+  ({ wb } = await download(page));
+  ok('CF export closing = dashboard', Math.abs(keyFigure(wb, 'Closing balance') - 3776686.54) < 0.01);
+  ok('CF export has statement + pipeline sheets', ['Cash Flow Statement', 'Transactions', 'Collections Pipeline', 'Vendor Payments Pipeline', 'Billing Outlook', 'Bank Position'].every((n) => wb.getWorksheet(n)));
+
+  // ---------------- Unbilled revenue
+  await page.goto(B + '/d/unbilled-revenue'); await page.waitForSelector('.kpi-exact');
+  ok('UB balance = −pivot grand total', Math.abs(await kpiExact(page, 'Unbilled revenue balance') - 53830275.77) < 0.01);
+  await pickMulti(page, 'Aging bucket', '> 730 Days');
+  ok('UB bucket filter (>730 = ledger column total)', Math.abs(await kpiExact(page, 'Unbilled revenue balance') - 20422536.48) < 0.01);
+  await page.click('button:has-text("Reset")');
+  await pickMulti(page, 'Customer', 'Infra Road');
+  const infra = await kpiExact(page, 'Unbilled revenue balance');
+  ok('UB customer filter = pivot row (Infra Road)', Math.abs(infra - 28632522.09) < 0.01, String(infra));
+  ({ wb } = await download(page));
+  ok('UB export balance = filtered dashboard', Math.abs(keyFigure(wb, 'Unbilled revenue balance') - infra) < 0.01);
+  ok('UB export ledger detail total = balance', Math.abs(sheetTotal(wb, 'Ledger Detail', 'Unbilled balance') - infra) < 0.01);
+  await page.click('button:has-text("Reset")');
+  await page.locator('section.panel', { hasText: 'Aging detail' }).locator('tbody tr').first().click();
+  await page.waitForSelector('.drawer');
+  ok('UB customer drill-down', (await page.locator('.drawer table').count()) >= 1);
+  await page.keyboard.press('Escape');
+
+  // ---------------- Projects & POC
+  await page.goto(B + '/d/projects-poc'); await page.waitForSelector('.kpi-exact');
+  ok('POC unbilled = Summary!H6', Math.abs(await kpiExact(page, 'Unbilled revenue') - 56866760.37) < 0.01);
+  ok('POC revenue booked Oct = Summary!J6 / P&L', Math.abs(await kpiExact(page, 'Revenue booked Oct-26') - 6775079.66) < 0.01);
+  await pickMulti(page, 'Group', 'Open Projects');
+  ok('POC group filter = Summary!H3 (open projects)', Math.abs(await kpiExact(page, 'Unbilled revenue') - 52906014.96) < 0.01);
+  ({ wb } = await download(page));
+  ok('POC export unbilled = filtered dashboard', Math.abs(keyFigure(wb, 'Unbilled revenue') - 52906014.96) < 0.01);
+  ok('POC export Projects sheet total = dashboard', Math.abs(sheetTotal(wb, 'Projects', 'Unbilled') - 52906014.96) < 0.01);
+  ok('POC export lists workbook adjustments', wb.getWorksheet('Adjustments').rowCount >= 6);
+  await page.click('button:has-text("Reset")');
+  await page.locator('section.panel', { hasText: 'Project register' }).locator('input.input-search').fill('P-177');
+  await page.locator('section.panel', { hasText: 'Project register' }).locator('tbody tr', { hasText: 'P-177 ·' }).first().click();
+  await page.waitForSelector('.drawer');
+  ok('POC project drill-down shows workbook adjustment', (await page.locator('.drawer .alert-warn').count()) === 1);
+  await page.keyboard.press('Escape');
+  await page.click('.seg button:has-text("P&L performance")');
+  await page.waitForSelector('text=Full-year scenarios');
+  const consRev = async () => num(await page.locator('section.panel', { hasText: 'Full-year scenarios' }).locator('tbody tr').first().locator('td').nth(5).innerText());
+  ok('P&L conservative revenue = Income Statement!I6', Math.abs((await consRev()) - 106829055) < 1);
+  await page.locator('label.field', { hasText: 'Conservative' }).locator('input').fill('10');
+  ok('Scenario % input recalculates (10% → base × 0.9)', Math.abs((await consRev()) - 112451637.31 * 0.9) < 1);
+  await page.click('.seg button:has-text("Full-year outlook")');
+  ok('P&L view switch (full-year outlook revenue)', Math.abs(await kpiExact(page, 'Revenue — outlook') - 112451637.31) < 0.01);
+
+  // ---------------- Cross-dashboard consistency
+  await page.goto(B + '/admin'); await page.waitForSelector('#consistency tbody tr');
+  ok('Admin consistency panel lists shared figures', (await page.locator('#consistency tbody tr').count()) >= 5);
+  await page.screenshot({ path: `${S}/shots/40-consistency.png`, fullPage: true });
   // ---------------- Admin flow
   await page.goto(B + '/admin/data?module=ap-aging');
   await page.setInputFiles('input[type=file]', AP_FILE);
