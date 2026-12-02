@@ -554,3 +554,86 @@ table.dt { width: 100%; border-collapse: separate; border-spacing: 0; font-size:
 @media print { .ai-fab, .ai-panel { display: none !important; } }
 .ai-settings { margin-top: 16px; }
 .ai-title > div { min-width: 0; }
+
+/* Data issues register */
+.issue-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; padding: 14px 16px; }
+.issue-filters .field { min-width: 170px; }
+.issue-search { position: relative; display: block; }
+.issue-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-quiet); }
+.issue-search .input { padding-left: 30px; width: 100%; }
+.issue-list { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
+.issue { background: var(--surface-1); border: 1px solid var(--border); border-left: 4px solid var(--info, var(--accent)); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
+.issue-bad { border-left-color: var(--critical); }
+.issue-warn { border-left-color: var(--warning-mark); }
+.issue-info { border-left-color: var(--accent); }
+.issue-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: none; border: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.issue-head:hover { background: var(--surface-2); }
+.issue-no { font-variant-numeric: tabular-nums; color: var(--text-tertiary); font-weight: 600; min-width: 28px; }
+.issue-sev { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.issue-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.issue-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.issue-body { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 26px; padding: 6px 18px 18px 18px; border-top: 1px solid var(--hairline); }
+.issue-body section { min-width: 0; }
+.issue-body h4 { display: flex; align-items: center; gap: 6px; margin: 12px 0 6px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); }
+.issue-body p { margin: 0 0 8px; line-height: 1.55; font-size: 13.5px; }
+.issue-figs { display: flex; flex-wrap: wrap; gap: 10px; }
+.issue-figs div { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.issue-figs span { font-size: 11.5px; color: var(--text-tertiary); }
+.issue-cells { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.issue-cells td, .issue-cells th { font-size: 12.5px; }
+.issue-cells code { font-size: 12px; background: var(--surface-3); padding: 1px 5px; border-radius: 4px; }
+.issue-fix { margin: 0 0 8px; padding-left: 20px; font-size: 13.5px; line-height: 1.55; }
+.issue-fix li { margin-bottom: 4px; }
+.issue-track { display: flex; flex-direction: column; gap: 10px; background: var(--surface-2); border-radius: var(--radius); padding: 2px 14px 12px; }
+.issue-track-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.issue-history { list-style: none; margin: 0; padding: 0; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
+@media (max-width: 900px) { .issue-body { grid-template-columns: 1fr; } .issue-right .cell-sub { display: none; } }
+@media (max-width: 560px) { .issue-head { flex-wrap: wrap; } .issue-title { flex-basis: 100%; order: 5; } .issue-track-row { grid-template-columns: 1fr; } }
+.spin { animation: spin 0.8s linear infinite; }
+
+/* Notifications */
+.topbar { gap: 12px; }
+.notif { position: relative; margin-left: auto; }
+.notif-btn { position: relative; color: var(--text-secondary); }
+.notif-count { position: absolute; top: 2px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--critical); color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; line-height: 1; }
+.notif-pop { position: absolute; right: 0; top: calc(100% + 8px); width: min(380px, calc(100vw - 24px)); max-height: 70vh; display: flex; flex-direction: column; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); z-index: 70; overflow: hidden; }
+.notif-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.notif-list { overflow-y: auto; }
+.notif-item { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--hairline); background: none; font: inherit; color: inherit; cursor: pointer; }
+.notif-item:hover { background: var(--surface-2); }
+.notif-item.unread { background: var(--accent-soft); }
+.notif-item.unread .notif-title::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 1px; }
+.notif-title { font-size: 13px; font-weight: 600; }
+.notif-body { font-size: 12.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.notif-at { font-size: 11.5px; color: var(--text-quiet); }
+
+/* Payment requests */
+.pay-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.pay-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.pay-tab { font: inherit; font-size: 13px; border: 1px solid transparent; background: none; color: var(--text-secondary); padding: 6px 10px; border-radius: var(--radius-sm); cursor: pointer; }
+.pay-tab span { font-size: 11.5px; background: var(--surface-3); border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
+.pay-tab.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.pay-search { width: min(300px, 100%); }
+.pay-drop { display: flex; align-items: center; gap: 12px; padding: 16px; border: 1.5px dashed var(--border-strong); border-radius: var(--radius); cursor: pointer; color: var(--text-secondary); background: var(--surface-2); }
+.pay-drop.drag, .pay-drop:hover { border-color: var(--accent); background: var(--accent-soft); }
+.pay-files { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pay-files li { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pay-files li > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pay-files-dl { margin: 0; padding: 12px 14px; }
+.pay-fname { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pay-fname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.pay-summary { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; background: var(--surface-2); }
+.pay-amount { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+.pay-summary dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; margin: 0; font-size: 13.5px; }
+.pay-summary dt { color: var(--text-tertiary); }
+.pay-summary dd { margin: 0; }
+.pay-desc { margin: 10px 0 0; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
+.pay-timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.pay-ev { position: relative; font-size: 13px; }
+.pay-ev::before { content: ''; position: absolute; left: -20px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--text-quiet); border: 2px solid var(--surface-1); }
+.pay-ev-approved::before, .pay-ev-paid::before { background: var(--good); }
+.pay-ev-rejected::before, .pay-ev-returned::before { background: var(--critical); }
+.pay-ev-comment::before { background: var(--accent); }
+.pay-ev-text { margin-top: 3px; padding: 6px 10px; background: var(--surface-2); border-radius: var(--radius-sm); white-space: pre-wrap; }
+.pay-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+@media (max-width: 640px) { .pay-form { grid-template-columns: 1fr; } .pay-summary dl { grid-template-columns: 100px 1fr; } }

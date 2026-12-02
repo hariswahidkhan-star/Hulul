@@ -82,6 +82,33 @@ CREATE TABLE IF NOT EXISTS audit_log (
   target TEXT,
   detail TEXT
 );
+CREATE TABLE IF NOT EXISTS issue_state (
+  issue_key TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'open',
+  assignee TEXT,
+  first_seen_at TEXT NOT NULL,
+  last_seen_dataset INTEGER,
+  updated_at TEXT,
+  updated_by TEXT
+);
+CREATE TABLE IF NOT EXISTS issue_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_key TEXT NOT NULL,
+  at TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS issue_notes_key ON issue_notes(issue_key);
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  at TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  link TEXT,
+  read_at TEXT
+);
+CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -107,6 +134,10 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   sessionHours: '12',
   aiEnabled: 'true',
   aiVoiceEnabled: 'true',
+  teamsWebhookUrl: '',
+  teamsNotifyIssues: 'true',
+  teamsNotifyPayments: 'true',
+  publicUrl: '',
 };
 const insertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
 for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) insertSetting.run(k, v);

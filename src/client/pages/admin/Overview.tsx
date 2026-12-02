@@ -40,7 +40,7 @@ export default function AdminOverview() {
         <Link to="/admin/data" className="panel kpi" style={{ color: 'inherit', textDecoration: 'none' }}><div className="kpi-label"><Database size={14} /> Live data sources</div><div className="kpi-value">{live}<span className="unit">of {o.modules.length}</span></div></Link>
         <Link to="/admin/dashboards" className="panel kpi" style={{ color: 'inherit', textDecoration: 'none' }}><div className="kpi-label"><LayoutDashboard size={14} /> Enabled dashboards</div><div className="kpi-value">{o.modules.filter((m) => m.enabled).length}<span className="unit">of {o.modules.length}</span></div></Link>
         <Link to="/admin/users" className="panel kpi" style={{ color: 'inherit', textDecoration: 'none' }}><div className="kpi-label"><Users size={14} /> Active users</div><div className="kpi-value">{o.users.a ?? 0}<span className="unit">of {o.users.n}</span></div></Link>
-        <a href="#consistency" className="panel kpi" style={{ color: 'inherit', textDecoration: 'none' }}><div className="kpi-label"><FileClock size={14} /> Cross-checks</div><div className="kpi-value">{c ? c.groups.filter((g) => g.status === 'differ').length : '…'}<span className="unit">{c ? `differ of ${c.groups.filter((g) => g.status !== 'single').length} shared figures` : ''}</span></div></a>
+        <Link to="/admin/issues" className="panel kpi" style={{ color: 'inherit', textDecoration: 'none' }}><div className="kpi-label"><FileClock size={14} /> Cross-checks</div><div className="kpi-value">{c ? c.groups.filter((g) => g.status === 'differ').length : '…'}<span className="unit">{c ? `differ of ${c.groups.filter((g) => g.status !== 'single').length} shared figures` : ''}</span></div><div className="kpi-foot">Open the data issues register →</div></Link>
       </div>
       <div className="grid grid-12">
         <Panel className="span-7" title="Data sources" sub="Live version per dashboard" flush>
@@ -70,7 +70,7 @@ export default function AdminOverview() {
             </div>
           ))}
         </Panel>
-        <Panel id="consistency" className="span-12" title="Cross-dashboard consistency" sub="The same figure reported by different source workbooks (published versions). Differences point to timing or source-data issues to investigate." flush>
+        <Panel id="consistency" className="span-12" title="Cross-dashboard consistency" sub="The same figure reported by different source workbooks (published versions). Differences, with fix guidance, are listed in Data issues." actions={<Link to="/admin/issues" className="btn btn-sm">Data issues</Link>} flush>
           {!c ? <Loader /> : !c.groups.length ? <div className="muted" style={{ padding: 18 }}>No shared figures among the published datasets yet.</div> : (
             <div className="table-wrap">
               <table className="dt">

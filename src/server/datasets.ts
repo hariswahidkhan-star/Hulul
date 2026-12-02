@@ -176,3 +176,22 @@ export function remove(id: number, user: string) {
   db.prepare('DELETE FROM datasets WHERE id = ?').run(id);
   audit(user, 'dataset.delete', `${meta.moduleId} v${meta.version}`, meta.fileName);
 }
+
+/**
+ * Re-run validation on the stored source workbook of a dataset (e.g. after the validation rules were
+ * improved). Only the validation report and cross-check figures are refreshed; the published data is
+ * left untouched.
+ */
+export async function revalidate(id: number, user: string): Promise<ValidationReport | null> {
+  const meta = getMeta(id);
+  const src = getSource(id);
+  const mod = meta && getModule(meta.moduleId);
+  if (!meta || !src || !mod) return null;
+  return serial(async () => {
+    const outcome = await runParser(mod, src.buf, loadWorkbook);
+    const report = summarise(outcome.checks);
+    db.prepare('UPDATE datasets SET validation_json = ?, validation_status = ?, crosscheck_json = ? WHERE id = ?').run(JSON.stringify(report), report.status, JSON.stringify(outcome.crossChecks ?? []), id);
+    audit(user, 'dataset.revalidate', `${meta.moduleId} v${meta.version}`, `validation ${report.status}`);
+    return report;
+  });
+}

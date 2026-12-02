@@ -50,6 +50,7 @@ export function parseAr(wb: Book): ParseOutcome<ArDataset> {
   checks.push({ id: 'structure.table', category: 'structure', label: 'AR source table located', status: 'pass', detail: `Sheet "${t.ws.name.trim()}", header row ${t.headerRow}, rows ${t.headerRow + 1}–${t.lastRow}` });
 
   const rows: ArRow[] = [];
+  const blankTypeRefs: { ref: string; note: string }[] = [];
   let incomplete = 0;
   for (let r = t.headerRow + 1; r <= t.lastRow; r++) {
     const customer = asText(get(r, H.customer));
@@ -61,6 +62,7 @@ export function parseAr(wb: Book): ParseOutcome<ArDataset> {
       incomplete++;
       continue;
     }
+    if (!asText(get(r, H.custTypeDesc)) && blankTypeRefs.length < 60) blankTypeRefs.push({ ref: `${t.ws.name.trim()}!row ${r}`, note: `${customer} ${asText(get(r, H.name))} · ${month} · ${bucket} · ${value.toFixed(2)} — "${H.custTypeDesc}" is blank` });
     rows.push({
       customer,
       name: asText(get(r, H.name)),
@@ -91,6 +93,7 @@ export function parseAr(wb: Book): ParseOutcome<ArDataset> {
     status: blankType.length ? 'info' : 'pass',
     actual: `${rows.length - blankType.length} of ${rows.length} rows`,
     detail: blankType.length ? `${blankType.length} row(s) (${Array.from(new Set(blankType.map((r) => r.name))).slice(0, 3).join(', ')}) have no customer type; shown as "Unclassified".` : undefined,
+    items: blankType.length ? blankTypeRefs : undefined,
   });
 
   const months = Array.from(new Set(rows.map((r) => r.month))).sort();
@@ -106,6 +109,7 @@ export function parseAr(wb: Book): ParseOutcome<ArDataset> {
     };
     let diffRows = 0;
     let maxDiff = 0;
+    const gapRefs: { ref: string; note: string }[] = [];
     for (let r = rt.headerRow + 1; r <= rt.lastRow; r++) {
       const customer = asText(g(r, 'Customer'));
       const month = asMonth(g(r, 'Month'));
@@ -121,6 +125,7 @@ export function parseAr(wb: Book): ParseOutcome<ArDataset> {
       if (Math.abs(s - total) > 0.05) {
         diffRows++;
         maxDiff = Math.max(maxDiff, Math.abs(s - total));
+        if (gapRefs.length < 60) gapRefs.push({ ref: `${rt.ws.name.trim()}!row ${r}`, note: `${customer} ${asText(g(r, 'Name in English'))} · ${month}: buckets sum ${s.toFixed(2)} vs Total Grand ${total.toFixed(2)} (gap ${(total - s).toFixed(2)})` });
       }
       retention.push({
         customer,
@@ -135,7 +140,7 @@ export function parseAr(wb: Book): ParseOutcome<ArDataset> {
       });
     }
     checks.push({ id: 'structure.retention', category: 'structure', label: 'Retention table located', status: 'pass', detail: `Sheet "${rt.ws.name.trim()}", ${retention.length} rows, ${new Set(retention.map((r) => r.month)).size} months` });
-    checks.push({ id: 'completeness.retentionBuckets', category: 'completeness', label: 'Retention bucket columns add up to Total Grand', status: diffRows ? 'warn' : 'pass', actual: `${retention.length - diffRows} of ${retention.length}`, detail: diffRows ? `${diffRows} row(s) where the bucket columns do not sum to Total Grand (largest gap ${maxDiff.toFixed(2)}; the workbook's own "Column1" check column shows the same). Retention totals use Total Grand, as the workbook does.` : undefined });
+    checks.push({ id: 'completeness.retentionBuckets', category: 'completeness', label: 'Retention bucket columns add up to Total Grand', status: diffRows ? 'warn' : 'pass', actual: `${retention.length - diffRows} of ${retention.length}`, detail: diffRows ? `${diffRows} row(s) where the bucket columns do not sum to Total Grand (largest gap ${maxDiff.toFixed(2)}; the workbook's own "Column1" check column shows the same). Retention totals use Total Grand, as the workbook does.` : undefined, items: diffRows ? gapRefs : undefined });
     const missing = months.filter((m) => !retention.some((r) => r.month === m));
     if (missing.length) checks.push({ id: 'completeness.retentionMonths', category: 'completeness', label: 'Retention available for every AR month', status: 'warn', detail: 'No retention rows for: ' + missing.map((m) => monthLabel(m)).join(', ') });
   } else {

@@ -22,6 +22,8 @@ const DashboardsAdmin = lazy(() => import('./pages/admin/Dashboards'));
 const UsersAdmin = lazy(() => import('./pages/admin/Users'));
 const AuditLog = lazy(() => import('./pages/admin/Audit'));
 const SettingsAdmin = lazy(() => import('./pages/admin/Settings'));
+const IssuesAdmin = lazy(() => import('./pages/admin/Issues'));
+const Payments = lazy(() => import('./pages/Payments'));
 
 /**
  * Dashboard registry for the client. Adding a module = one line here plus the page component.
@@ -75,6 +77,9 @@ export function App() {
             <Route path="admin" element={<RequireAuth cap="any">{page(<AdminOverview />)}</RequireAuth>} />
             <Route path="admin/data" element={<RequireAuth cap="data">{page(<DataSources />)}</RequireAuth>} />
             <Route path="admin/data/:id" element={<RequireAuth cap="data">{page(<DatasetDetail />)}</RequireAuth>} />
+            <Route path="admin/issues" element={<Navigate to="/issues" replace />} />
+            <Route path="issues" element={<RequireAuth>{page(<IssuesAdmin />)}</RequireAuth>} />
+            <Route path="payments" element={<RequireAuth>{page(<Payments />)}</RequireAuth>} />
             <Route path="admin/dashboards" element={<RequireAuth cap="config">{page(<DashboardsAdmin />)}</RequireAuth>} />
             <Route path="admin/users" element={<RequireAuth cap="users">{page(<UsersAdmin />)}</RequireAuth>} />
             <Route path="admin/audit" element={<RequireAuth cap="audit">{page(<AuditLog />)}</RequireAuth>} />

@@ -10,7 +10,7 @@ import type { UnbilledDataset, UnbilledRow, ValidationCheck } from '../../shared
 import { orderBuckets, parseBucket } from '../../shared/buckets';
 import { computeUnbilled, defaultUnbilledFilters } from '../../shared/engines/unbilled';
 import { monthKeyFromDate, monthLabel, normKey } from '../../shared/util';
-import { asNumber, asText, cellValue, type Cell } from '../excel';
+import { asNumber, asText, cellValue, colLetter, type Cell } from '../excel';
 import { compare, ParseError } from './checks';
 import type { ParseOutcome } from './registry';
 
@@ -93,6 +93,7 @@ export async function parseUnbilled(buf: Buffer): Promise<ParseOutcome<UnbilledD
     return i == null ? null : row[i] ?? null;
   };
   const rows: UnbilledRow[] = [];
+  const rowNo: number[] = [];
   let totalRow: Cell[] | null = null;
   let bucketMismatch = 0;
   for (let r = hdr + 1; r <= ledger.rows.length; r++) {
@@ -113,6 +114,7 @@ export async function parseUnbilled(buf: Buffer): Promise<ParseOutcome<UnbilledD
     }
     if (Math.abs(bsum - amount) > 0.01) bucketMismatch++;
     const pd = g(row, 'Posting Date');
+    rowNo.push(r);
     rows.push({
       account,
       glName: asText(g(row, 'GL Account Name')),
@@ -136,14 +138,23 @@ export async function parseUnbilled(buf: Buffer): Promise<ParseOutcome<UnbilledD
   const noCustomer = rows.filter((r) => !r.customer).length;
   if (noCustomer) checks.push({ id: 'completeness.customer', category: 'completeness', label: 'Customer populated', status: 'warn', detail: `${noCustomer} entries have no customer/project name and are grouped as "(blank)".` });
   const variants = new Map<string, Set<string>>();
-  for (const r of rows) {
-    if (!r.customer) continue;
+  const spellRows = new Map<string, number[]>();
+  rows.forEach((r, i) => {
+    if (!r.customer) return;
     const k = normKey(r.customer);
     if (!variants.has(k)) variants.set(k, new Set());
     variants.get(k)!.add(r.customer);
-  }
+    if (!spellRows.has(r.customer)) spellRows.set(r.customer, []);
+    spellRows.get(r.customer)!.push(rowNo[i]);
+  });
+  const custCol = col('Customer Name/Proj Name');
+  const variantItems = Array.from(variants.values()).filter((s) => s.size > 1).flatMap((set) => Array.from(set).map((name) => {
+    const rs = spellRows.get(name) ?? [];
+    const amt = rows.filter((x) => x.customer === name).reduce((a, x) => a + x.amount, 0);
+    return { ref: `${ledger.name.trim()}!${custCol ? colLetter(custCol) : ''}${rs.slice(0, 8).join(', ')}${rs.length > 8 ? ` … (${rs.length} rows)` : ''}`, note: `Spelled "${name}" — ${rs.length} entries, amount ${amt.toLocaleString('en-US', { maximumFractionDigits: 2 })}` };
+  }));
   const multi = Array.from(variants.values()).filter((s) => s.size > 1).map((s) => Array.from(s).map((x) => `"${x}"`).join(' / '));
-  if (multi.length) checks.push({ id: 'source.nameVariants', category: 'source-issue', label: 'Same customer recorded under different spellings', status: 'info', detail: `${multi.join('; ')} — reported as separate customers, exactly as the workbook pivot does. Standardise the names in the source system to combine them.` });
+  if (multi.length) checks.push({ id: 'source.nameVariants', category: 'source-issue', label: 'Same customer recorded under different spellings', status: 'info', detail: `${multi.join('; ')} — reported as separate customers, exactly as the workbook pivot does. Standardise the names in the source system to combine them.`, items: variantItems });
   const ds: UnbilledDataset = { kind: 'unbilled-revenue', currency: 'SAR', asAt, buckets: defs.map((d) => d.key), rows };
   const v = computeUnbilled(ds, defaultUnbilledFilters());
 

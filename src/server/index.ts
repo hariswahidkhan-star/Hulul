@@ -28,7 +28,8 @@ if (existsSync(clientDir)) {
 }
 
 app.use((err: Error & { code?: string }, _req: Request, res: Response, _next: NextFunction) => {
-  if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'File is larger than the 60 MB limit.' });
+  if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'A file is larger than the allowed size.' });
+  if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ error: 'Too many files in one upload.' });
   console.error('[api] unhandled error', err);
   res.status(500).json({ error: 'An unexpected error occurred. The incident has been logged.' });
 });

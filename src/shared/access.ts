@@ -13,7 +13,9 @@
 import type { ModuleId } from './types';
 
 export type AccessLevel = 'none' | 'summary' | 'detail' | 'export';
-export type Capability = 'data' | 'users' | 'config' | 'audit';
+export type Capability = 'data' | 'users' | 'config' | 'audit' | 'pay_submit' | 'pay_review';
+/** Capabilities that open the Administration area. */
+export const ADMIN_CAPS: Capability[] = ['data', 'users', 'config', 'audit'];
 
 export interface Permissions {
   dashboards: Partial<Record<ModuleId, AccessLevel>>;
@@ -34,6 +36,8 @@ export const CAPABILITIES: { value: Capability; label: string; description: stri
   { value: 'users', label: 'Users & access', description: 'Create users, reset passwords and set access (cannot grant rights they do not hold).' },
   { value: 'config', label: 'Dashboards & settings', description: 'Enable/disable, rename and order dashboards; platform settings.' },
   { value: 'audit', label: 'Audit log', description: 'View the audit log.' },
+  { value: 'pay_submit', label: 'Submit payment requests', description: 'Procurement: submit payment requests with supporting files and follow their status.' },
+  { value: 'pay_review', label: 'Review & approve payments', description: 'Finance: see all payment requests, download files, approve, reject, return or mark as paid.' },
 ];
 
 export const levelRank = (l: AccessLevel) => LEVELS.findIndex((x) => x.value === l);
@@ -68,4 +72,4 @@ export function hasCap(u: AccessSubject, cap: Capability): boolean {
   return u.role === 'admin' || u.permissions.capabilities.includes(cap);
 }
 
-export const hasAnyCap = (u: AccessSubject) => u.role === 'admin' || u.permissions.capabilities.length > 0;
+export const hasAnyCap = (u: AccessSubject) => u.role === 'admin' || u.permissions.capabilities.some((c) => ADMIN_CAPS.includes(c));

@@ -138,13 +138,17 @@ export function parseCashFlow(wb: Book): ParseOutcome<CashFlowDataset> {
   if (nonLedger) checks.push({ id: 'info.nonLedger', category: 'source-issue', label: 'Some statement cells are typed in or come from pipeline blocks', status: 'info', detail: `${nonLedger} non-zero cells are not ledger SUMIFS (e.g. the current month from the collection/payment pipelines, forecast months from the forecast blocks, and typed adjustments). They are carried as evaluated by the workbook.` });
   const dupHardcode = (() => {
     const out: string[] = [];
-    for (const { line, row } of pay) cols.forEach((c, i) => {
+    const items: { ref: string; note: string }[] = [];
+    for (const { line, row } of [...rec, ...pay]) cols.forEach((c, i) => {
       const f = formulaOf(db, row, c);
-      if (/\*0\b/.test(f)) out.push(`${line.label} ${monthLabel(months[i])} (${ref(db, row, c)} = ${f})`);
+      if (/\*0\b/.test(f)) {
+        out.push(`${line.label} ${monthLabel(months[i])} (${ref(db, row, c)} = ${f})`);
+        items.push({ ref: ref(db, row, c), note: `${line.label}, ${monthLabel(months[i])}: formula =${f.replace(/^=/, '')}` });
+      }
     });
-    return out;
+    return { out, items };
   })();
-  if (dupHardcode.length) checks.push({ id: 'source.zeroed', category: 'source-issue', label: 'Cells multiplied by zero', status: 'warn', detail: `${dupHardcode.join('; ')} — a value is neutralised with "*0". Confirm this is intended.` });
+  if (dupHardcode.out.length) checks.push({ id: 'source.zeroed', category: 'source-issue', label: 'Cells multiplied by zero', status: 'warn', detail: `${dupHardcode.out.join('; ')} — a value is neutralised with "*0". Confirm this is intended.`, items: dupHardcode.items });
 
   // ---------------- Bank position block
   let bank: CashFlowDataset['bank'] = null;
@@ -166,7 +170,8 @@ export function parseCashFlow(wb: Book): ParseOutcome<CashFlowDataset> {
       const fIdx = status.indexOf('Forecast');
       if (fIdx >= 0) {
         const diff = (op[fIdx] ?? 0) - c1;
-        checks.push({ id: 'source.bankVsStatement', category: Math.abs(diff) > 0.05 ? 'source-issue' : 'reconciliation', label: `Bank closing balance vs statement opening for ${monthLabel(months[fIdx])}`, status: Math.abs(diff) > 0.05 ? 'info' : 'pass', expected: c1, actual: op[fIdx], difference: diff, detail: Math.abs(diff) > 0.05 ? `Differs by ${diff.toFixed(2)} (the workbook shows this check next to the bank block).` : 'Agree.' });
+        const opRef = ref(db, opening.row, cols[fIdx]);
+        checks.push({ items: Math.abs(diff) > 0.05 ? [{ ref: ref(db, bp.row, bp.col), note: `Bank position block — "Closing balance 1" = ${c1.toFixed(2)}` }, { ref: opRef, note: `Statement opening balance for ${monthLabel(months[fIdx])} = ${(op[fIdx] ?? 0).toFixed(2)}` }] : undefined, id: 'source.bankVsStatement', category: Math.abs(diff) > 0.05 ? 'source-issue' : 'reconciliation', label: `Bank closing balance vs statement opening for ${monthLabel(months[fIdx])}`, status: Math.abs(diff) > 0.05 ? 'info' : 'pass', expected: c1, actual: op[fIdx], difference: diff, detail: Math.abs(diff) > 0.05 ? `Differs by ${diff.toFixed(2)} (the workbook shows this check next to the bank block).` : 'Agree.' });
       }
     }
   }
@@ -243,6 +248,7 @@ export function parseCashFlow(wb: Book): ParseOutcome<CashFlowDataset> {
     const bStart = eb ? eb.col : amtCol + 3, cStart = ec ? ec.col : bStart + 11;
     const bCols = periodCols(bStart, cStart), cCols = periodCols(cStart, cStart + 14);
     const rows: NonNullable<CashFlowDataset['unbilledSchedule']>['rows'] = [];
+    const unnamedRefs: { ref: string; note: string }[] = [];
     let last = hdr;
     for (let r = hdr + 1; r < hdr + 30; r++) {
       const amount = asNumber(getCell(db, r, amtCol));
@@ -253,6 +259,7 @@ export function parseCashFlow(wb: Book): ParseOutcome<CashFlowDataset> {
         }
         continue;
       }
+      if (!asText(getCell(db, r, ub.col)).trim()) unnamedRefs.push({ ref: ref(db, r, ub.col), note: `Customer name blank; amount ${amount.toFixed(2)} in ${ref(db, r, amtCol)}` });
       rows.push({
         customer: asText(getCell(db, r, ub.col)).trim() || '(unnamed)',
         amount,
@@ -266,7 +273,7 @@ export function parseCashFlow(wb: Book): ParseOutcome<CashFlowDataset> {
     const totRow = last + 1;
     checks.push(compare('recon.unbilled', 'Unbilled schedule lines = schedule total', asNumber(getCell(db, totRow, amtCol)), rows.reduce((a, x) => a + x.amount, 0), ref(db, totRow, amtCol)));
     const unnamed = rows.filter((r) => r.customer === '(unnamed)').length;
-    if (unnamed) checks.push({ id: 'source.unnamed', category: 'source-issue', label: 'Unbilled schedule lines without a customer name', status: 'info', detail: `${unnamed} schedule lines have an amount but no customer; shown as "(unnamed)".` });
+    if (unnamed) checks.push({ id: 'source.unnamed', category: 'source-issue', label: 'Unbilled schedule lines without a customer name', status: 'info', detail: `${unnamed} schedule lines have an amount but no customer; shown as "(unnamed)".`, items: unnamedRefs });
   }
 
   const ds: CashFlowDataset = {

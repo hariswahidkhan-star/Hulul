@@ -150,6 +150,7 @@ export function parsePoc(wb: Book): ParseOutcome<PocDataset> {
   const norm = (fx: string) => fx.replace(/\$/g, '').replace(/([A-Z]{1,3})\d+/g, '$1').replace(/\s+/g, '').toUpperCase();
   let typedOrAdjusted = 0;
   const overrideNotes: string[] = [];
+  const overrideItems: { ref: string; note: string }[] = [];
   const failNotes: Record<string, string[]> = {};
   const fails: Record<string, number> = {};
   projects.forEach((p, i) => {
@@ -181,6 +182,7 @@ export function parsePoc(wb: Book): ParseOutcome<PocDataset> {
       const diff = wbVal - (ours ?? 0);
       apply(diff, wbVal);
       p.overrides.push({ field, formula: fx ? `=${fx}` : '(typed value)', workbookValue: wbVal, standardValue: ours ?? 0 });
+      overrideItems.push({ ref: cols.has(field) ? ref(ws, r, cols.get(field)!) : `${ws.name.trim()}!row ${r}`, note: `${p.id} ${p.name ?? ''} — ${field}: ${fx ? `=${fx}` : 'typed value'}; workbook ${wbVal.toLocaleString('en-US', { maximumFractionDigits: 2 })} vs standard formula ${ours == null ? 'No Estimation (100% of contract value)' : ours.toLocaleString('en-US', { maximumFractionDigits: 2 })}; standard: =${STD[field]}` });
       typedOrAdjusted++;
       if (overrideNotes.length < 6) overrideNotes.push(`${p.id} ${field}: ${fx ? `=${fx}` : 'typed value'} (workbook ${wbVal.toLocaleString('en-US', { maximumFractionDigits: 2 })} vs standard ${ours == null ? 'No Estimation → 100% of contract value' : ours.toLocaleString('en-US', { maximumFractionDigits: 2 })})`);
     }
@@ -190,7 +192,7 @@ export function parsePoc(wb: Book): ParseOutcome<PocDataset> {
     checks.push({ id: `recon.project.${field}`, category: 'reconciliation', label: `${label} recomputed for every project`, status: fails[field] ? 'fail' : 'pass', expected: projects.length, actual: projects.length - (fails[field] ?? 0), detail: fails[field] ? failNotes[field].join('; ') : `${projects.length} projects agree (standard formula: =${STD[field]}).` });
   }
   if (typedOrAdjusted) {
-    checks.push({ id: 'source.overrides', category: 'source-issue', label: 'Project cells that deviate from the standard POC formulas', status: 'warn', detail: `${typedOrAdjusted} cell(s): ${overrideNotes.join('; ')}${typedOrAdjusted > overrideNotes.length ? '; …' : ''}. The platform keeps the workbook figures and shows each adjustment in the project drill-down.` });
+    checks.push({ id: 'source.overrides', category: 'source-issue', label: 'Project cells that deviate from the standard POC formulas', status: 'warn', items: overrideItems, detail: `${typedOrAdjusted} cell(s): ${overrideNotes.join('; ')}${typedOrAdjusted > overrideNotes.length ? '; …' : ''}. The platform keeps the workbook figures and shows each adjustment in the project drill-down.` });
   }
 
   // ---------------- Monthly cost / revenue recognition blocks
@@ -222,9 +224,9 @@ export function parsePoc(wb: Book): ParseOutcome<PocDataset> {
   checks.push({ id: 'structure.monthly', category: 'structure', label: 'Monthly cost and revenue recognition blocks', status: costBlock && revBlock ? 'pass' : 'warn', detail: `Cost block from ${costBlock ? colLetter(costBlock.start) : '(not found)'}, revenue block from ${revBlock ? colLetter(revBlock.start) : '(not found)'} (${months.length} months)` });
 
   const noEst = sample.filter(({ p }) => !p.eacCost && p.contractValue);
-  if (noEst.length) checks.push({ id: 'source.noEstimate', category: 'source-issue', label: 'Projects without an EAC cost estimate', status: 'info', detail: `${noEst.length} project(s) (${noEst.slice(0, 4).map(({ p }) => p.id).join(', ')}${noEst.length > 4 ? '…' : ''}) have no EAC cost, so the workbook's POC % shows "No Estimation" and the formula recognises 100% of contract value. The platform reproduces this and flags them in the "No estimate" band.` });
+  if (noEst.length) checks.push({ id: 'source.noEstimate', category: 'source-issue', label: 'Projects without an EAC cost estimate', status: 'info', detail: `${noEst.length} project(s) (${noEst.slice(0, 4).map(({ p }) => p.id).join(', ')}${noEst.length > 4 ? '…' : ''}) have no EAC cost, so the workbook's POC % shows "No Estimation" and the formula recognises 100% of contract value. The platform reproduces this and flags them in the "No estimate" band.`, items: noEst.map(({ p, r }) => ({ ref: cols.has('eacCost') ? ref(ws, r, cols.get('eacCost')!) : `${ws.name.trim()}!row ${r}`, note: `${p.id} ${p.name ?? ''} — EAC cost blank; contract value ${(p.contractValue ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })}` })) });
   const over = sample.filter(({ c }) => c.poc != null && c.poc > 1);
-  if (over.length) checks.push({ id: 'info.over100', category: 'completeness', label: 'Projects with cost above EAC (POC > 100%)', status: 'info', detail: `${over.length} project(s) — revenue is capped at contract value, as in the workbook.` });
+  if (over.length) checks.push({ id: 'info.over100', category: 'completeness', label: 'Projects with cost above EAC (POC > 100%)', status: 'info', detail: `${over.length} project(s) — revenue is capped at contract value, as in the workbook.`, items: over.map(({ p, c, r }) => ({ ref: `${ws.name.trim()}!row ${r}`, note: `${p.id} ${p.name ?? ''} — cost to date ${(c.costToDate ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 })} vs EAC ${(p.eacCost ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 })} (POC ${((c.poc ?? 0) * 100).toFixed(1)}%)` })) });
 
   // ---------------- Summary roll-up
   const sum = sheetByName(wb, 'Summary');

@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowDownLeft, ArrowUpRight, Briefcase, Database, FileText, Wallet, FileClock, Gauge, LayoutDashboard, LayoutGrid, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, Users,
+  AlertTriangle, ArrowDownLeft, ClipboardList, Receipt, ArrowUpRight, Briefcase, Database, FileText, Wallet, FileClock, Gauge, LayoutDashboard, LayoutGrid, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, Users,
 } from 'lucide-react';
 import { useSession } from '../lib/session';
+import { hasAnyCap, type Capability } from '@shared/access';
 import { useTheme } from '../lib/theme';
 import { Assistant } from '../assistant/Assistant';
+import { NotificationBell } from './Notifications';
 
 export const ICONS: Record<string, (p: { size?: number }) => ReactNode> = {
   ArrowUpRight: (p) => <ArrowUpRight {...p} />,
@@ -29,8 +31,9 @@ export function Shell() {
   const nav = useNavigate();
   useEffect(() => setNavOpen(false), [loc.pathname]);
   if (!user || !platform) return null;
-  const can = (c: 'data' | 'users' | 'config' | 'audit') => user.role === 'admin' || user.permissions.capabilities.includes(c);
-  const anyCap = user.role === 'admin' || user.permissions.capabilities.length > 0;
+  const can = (c: Capability) => user.role === 'admin' || user.permissions.capabilities.includes(c);
+  const anyCap = hasAnyCap(user);
+  const canPay = can('pay_submit') || can('pay_review');
   const initials = user.name.split(/\s+/).map((s) => s[0]).slice(0, 2).join('').toUpperCase();
   const company = platform.settings.companyName;
 
@@ -57,6 +60,21 @@ export function Shell() {
                 {!d.dataset && <span className="nav-badge">no data</span>}
               </NavLink>
             ))}
+          {(canPay || !can('data')) && (
+            <>
+              <div className="nav-section">Workspace</div>
+              {canPay && (
+                <NavLink to="/payments">
+                  <Receipt size={17} /> Payment requests
+                </NavLink>
+              )}
+              {!can('data') && (
+                <NavLink to="/issues">
+                  <ClipboardList size={17} /> My data issues
+                </NavLink>
+              )}
+            </>
+          )}
           {anyCap && (
             <>
               <div className="nav-section">Administration</div>
@@ -66,6 +84,11 @@ export function Shell() {
               {can('data') && (
                 <NavLink to="/admin/data">
                   <Database size={17} /> Data sources
+                </NavLink>
+              )}
+              {can('data') && (
+                <NavLink to="/issues">
+                  <AlertTriangle size={17} /> Data issues
                 </NavLink>
               )}
               {can('config') && (
@@ -123,6 +146,7 @@ export function Shell() {
             <Menu size={18} />
           </button>
           <Crumbs />
+          <NotificationBell />
         </header>
         <main className="content" id="main">
           <Outlet />
@@ -140,10 +164,12 @@ function Crumbs() {
   let trail: string[] = ['Overview'];
   if (parts[0] === 'd') trail = ['Dashboards', platform?.dashboards.find((d) => d.moduleId === parts[1])?.title ?? parts[1]];
   if (parts[0] === 'admin') {
-    const names: Record<string, string> = { data: 'Data sources', dashboards: 'Dashboards', users: 'Users & access', audit: 'Audit log', settings: 'Settings' };
+    const names: Record<string, string> = { issues: 'Data issues', data: 'Data sources', dashboards: 'Dashboards', users: 'Users & access', audit: 'Audit log', settings: 'Settings' };
     trail = ['Administration', parts[1] ? names[parts[1]] ?? parts[1] : 'Control centre'];
     if (parts[2]) trail.push(`Version detail`);
   }
+  if (parts[0] === 'issues') trail = ['Workspace', 'Data issues'];
+  if (parts[0] === 'payments') trail = ['Workspace', 'Payment requests'];
   if (parts[0] === 'account') trail = ['Account', 'Change password'];
   return (
     <div className="crumbs">

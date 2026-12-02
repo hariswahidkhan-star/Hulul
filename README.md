@@ -131,6 +131,28 @@ audit trail all work for the new module automatically.
 Publishing a version with failed checks requires explicit acknowledgement, which is recorded in
 the audit log. Viewers can open each dashboard's reconciliation report from its header badge.
 
+## Data issues, team communication and payment requests
+
+**Data issues** (`/issues`, data administrators): every finding from validating the published source
+workbooks, plus figures that disagree between workbooks, with the sheet/cell or rows to correct, what is
+wrong, numbered fix steps and the dashboards affected. Each issue has a status (Open → In progress →
+Fixed in file / Accepted), an assignee and a message thread. "Re-check files" re-validates the stored
+source files; "Download issue log (Excel)" gives the team a formatted log with a "Cells to fix" sheet.
+When a corrected workbook is uploaded and published, findings that no longer occur are listed as cleared.
+Assignees who are not data administrators see their issues under *My data issues*.
+
+**Team communication**: assigning an issue or writing `@Full Name` in a message notifies that user
+(bell icon, top right). Optionally, connect a Microsoft Teams channel in *Settings → Microsoft Teams
+channel* (Teams channel → Workflows → "Post to a channel when a webhook request is received"); issue
+assignments, resolutions and payment requests are then posted as cards with an "Open" button.
+
+**Payment requests** (`/payments`): users with the *Submit payment requests* right (procurement) submit a
+request with vendor, invoice/PO, amount, due date and supporting files (PDF, Excel, Word, images, e-mails;
+20 MB each). Users with *Review & approve payments* (finance) see all requests, download/preview files,
+and start review, return for information, reject, approve and mark as paid (payment reference required).
+Every step is on the request's timeline, the other party is notified, and the register exports to Excel.
+Files are stored under `$HULUL_DATA_DIR/payment-files` (on Render, the persistent disk).
+
 ## Dashboards: shared capabilities
 
 - **Filters.** All filters work together and recalculate KPIs, charts and tables. Active filters are shown as removable chips, and Reset restores the defaults.

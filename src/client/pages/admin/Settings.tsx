@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import { Save, Send } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { Alert, Loader, Panel, toast, Toggle } from '../../components/ui';
@@ -22,8 +22,10 @@ export default function SettingsAdmin() {
       setS(r.settings);
       toast('Settings saved');
       refresh();
+      return true;
     } catch (e) {
       toast((e as Error).message, true);
+      return false;
     }
   };
   return (
@@ -45,6 +47,22 @@ export default function SettingsAdmin() {
               <span className="muted" style={{ fontSize: 12 }}>{f.help}</span>
             </label>
           ))}
+        </div>
+      </Panel>
+      <Panel className="ai-settings" title="Microsoft Teams channel" sub="Post data-issue assignments and payment requests to a Teams channel, with a button that opens the item in the platform.">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
+          <Alert kind="info">In Teams: open the channel → <b>⋯</b> → <b>Workflows</b> → “Post to a channel when a webhook request is received” → copy the URL it gives you and paste it below. Treat the URL like a password: anyone who has it can post to the channel.</Alert>
+          <label className="field">
+            <span className="field-label">Teams webhook URL</span>
+            <input className="input" type="password" autoComplete="off" value={s.teamsWebhookUrl ?? ''} onChange={(e) => setS({ ...s, teamsWebhookUrl: e.target.value })} placeholder="https://….webhook.office.com/… or https://….logic.azure.com/…" />
+          </label>
+          <label className="field">
+            <span className="field-label">Platform address (for “Open” buttons in Teams)</span>
+            <input className="input" value={s.publicUrl ?? ''} onChange={(e) => setS({ ...s, publicUrl: e.target.value })} placeholder="https://hulul-financial-intelligence-ucaj.onrender.com (filled in automatically on Render)" />
+          </label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Toggle label="Post data issues" on={s.teamsNotifyIssues !== 'false'} onChange={(v) => setS({ ...s, teamsNotifyIssues: v ? 'true' : 'false' })} /><span>Post data-issue assignments and resolutions</span></div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Toggle label="Post payment requests" on={s.teamsNotifyPayments !== 'false'} onChange={(v) => setS({ ...s, teamsNotifyPayments: v ? 'true' : 'false' })} /><span>Post new payment requests and decisions</span></div>
+          <div><button className="btn btn-sm" onClick={async () => { try { if (!(await save())) return; await api.send('POST', '/api/admin/settings/teams-test'); toast('Test message posted to Teams'); } catch (e) { toast((e as Error).message, true); } }}><Send size={14} /> Save and send a test message</button></div>
         </div>
       </Panel>
       <Panel className="ai-settings" title="AI assistant" sub="Chat and voice assistant that answers from the published dashboards. It only sees the dashboards, and the level of detail, that each user has been granted.">

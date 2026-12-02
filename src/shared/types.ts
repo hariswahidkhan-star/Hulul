@@ -15,6 +15,8 @@ export interface ValidationCheck {
   actual?: number | string | null;
   difference?: number | null;
   detail?: string;
+  /** Affected cells/rows in the source workbook, for the data-issues register. */
+  items?: { ref: string; note: string }[];
 }
 
 export interface ValidationReport {

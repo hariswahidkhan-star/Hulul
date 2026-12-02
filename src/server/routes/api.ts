@@ -11,7 +11,10 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { atLeast, CAPABILITIES, hasCap, LEVELS, levelFor, normalisePermissions, type AccessLevel, type Capability, type Permissions } from '../../shared/access';
 import { redactForSummary } from '../redact';
 import { aiConfigured, chat, validateHistory } from '../assistant';
-import { getDataGz, getMeta, getReport, getSource, ingest, listDatasets, publish, publishedCrossChecks, publishedFor, remove, unpublish, UploadError } from '../datasets';
+import { act, addFiles, canUsePayments, createRequest, editRequest, getFile, getRequest, listRequests, MAX_FILE_MB, MAX_FILES, PAY_CATEGORIES, PayError, paymentsWorkbook, removeFile, type PayAction } from '../payments';
+import { listNotifications, markRead, people, postTeams, validTeamsUrl } from '../notify';
+import { isAssignee, ISSUE_STATUSES, issuesFor, issuesWorkbook, listIssues, shareIssueToTeams, updateIssue, type IssueStatus } from '../issues';
+import { getDataGz, getMeta, getReport, getSource, ingest, listDatasets, publish, revalidate, publishedCrossChecks, publishedFor, remove, unpublish, UploadError } from '../datasets';
 
 export const api = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024, files: 1 } });
@@ -115,6 +118,71 @@ api.post('/assistant/chat', requireAuth, h(async (req, res) => {
   res.end();
 }));
 
+// ------------------------------------------------------------------ data issues (assignees and data administrators)
+api.get('/issues/mine', requireAuth, (req, res) => res.json(issuesFor(req.user!.id)));
+
+api.patch('/issues/:key', requireAuth, (req, res) => {
+  const key = str(req.params.key, 200);
+  const canData = hasCap(req.user!, 'data');
+  if (!canData && !isAssignee(key, req.user!.id)) return res.status(403).json({ error: 'Only the assignee or a data administrator can update this issue.' });
+  const status = req.body?.status as IssueStatus | undefined;
+  if (status !== undefined && !ISSUE_STATUSES.includes(status)) return res.status(400).json({ error: 'Unknown status.' });
+  const assignee = req.body?.assignee === undefined || !canData ? undefined : str(req.body.assignee, 160) || null;
+  const note = str(req.body?.note, 2000) || undefined;
+  if (!updateIssue(key, req.user!, { status, assignee, note })) return res.status(404).json({ error: 'Issue not found.' });
+  audit(req.user!.email, 'issue.update', key, [status && `status ${status}`, assignee !== undefined && `assignee ${assignee ?? '—'}`, note && 'note added'].filter(Boolean).join(', '));
+  res.json(canData && req.query.scope !== 'mine' ? listIssues() : issuesFor(req.user!.id));
+});
+
+// ------------------------------------------------------------------ payment requests
+const payUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_MB * 1024 * 1024, files: MAX_FILES } });
+const requirePayments = (req: Request, res: Response, next: NextFunction) => {
+  if (!req.user) return res.status(401).json({ error: 'Authentication required.' });
+  if (!canUsePayments(req.user)) return res.status(403).json({ error: 'You do not have access to payment requests.' });
+  next();
+};
+const pay = (fn: (req: Request, res: Response) => unknown | Promise<unknown>) => h(async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (e) {
+    if (e instanceof PayError) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+});
+const files = (req: Request) => ((req.files as Express.Multer.File[] | undefined) ?? []).map((f) => ({ originalname: Buffer.from(f.originalname, 'latin1').toString('utf8'), buffer: f.buffer, size: f.size }));
+
+api.get('/payments', requireAuth, requirePayments, (req, res) => res.json({ requests: listRequests(req.user!), categories: PAY_CATEGORIES, maxFileMb: MAX_FILE_MB, maxFiles: MAX_FILES }));
+api.get('/payments/export', requireAuth, requirePayments, h(async (req, res) => {
+  const buf = await paymentsWorkbook(req.user!, getSettings().companyName);
+  audit(req.user!.email, 'payment.export');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="Payment-requests-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+  res.end(buf);
+}));
+api.post('/payments', requireAuth, requirePayments, payUpload.array('files', MAX_FILES), pay((req, res) => res.status(201).json(createRequest(req.user!, req.body ?? {}, files(req)))));
+api.get('/payments/:id', requireAuth, requirePayments, pay((req, res) => res.json(getRequest(req.user!, Number(req.params.id)))));
+api.patch('/payments/:id', requireAuth, requirePayments, pay((req, res) => res.json(editRequest(req.user!, Number(req.params.id), req.body ?? {}))));
+api.post('/payments/:id/files', requireAuth, requirePayments, payUpload.array('files', MAX_FILES), pay((req, res) => res.json(addFiles(req.user!, Number(req.params.id), files(req)))));
+api.delete('/payments/:id/files/:fileId', requireAuth, requirePayments, pay((req, res) => res.json(removeFile(req.user!, Number(req.params.id), Number(req.params.fileId)))));
+api.get('/payments/:id/files/:fileId', requireAuth, requirePayments, pay((req, res) => {
+  const f = getFile(req.user!, Number(req.params.id), Number(req.params.fileId));
+  audit(req.user!.email, 'payment.file-download', `PR ${req.params.id}`, f.name);
+  res.setHeader('Content-Type', f.mime);
+  res.setHeader('Content-Disposition', `${req.query.inline === '1' && /pdf|image/.test(f.mime) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+  res.end(f.buf);
+}));
+api.post('/payments/:id/actions', requireAuth, requirePayments, pay((req, res) => res.json(act(req.user!, Number(req.params.id), String(req.body?.action ?? '') as PayAction, req.body ?? {}))));
+
+// ------------------------------------------------------------------ notifications
+api.get('/notifications', requireAuth, (req, res) => res.json(listNotifications(req.user!.id)));
+api.post('/notifications/read', requireAuth, (req, res) => {
+  markRead(req.user!.id, typeof req.body?.id === 'number' ? req.body.id : undefined);
+  res.json(listNotifications(req.user!.id));
+});
+/** People that can be assigned or @mentioned (name and email only). */
+api.get('/people', requireAuth, (_req, res) => res.json({ people: people().map(({ name, email }) => ({ name, email })) }));
+
 // ------------------------------------------------------------------ platform (signed-in users)
 api.get('/platform', requireAuth, (req, res) => {
   const canConfig = hasCap(req.user!, 'config') || hasCap(req.user!, 'data');
@@ -126,8 +194,8 @@ api.get('/platform', requireAuth, (req, res) => {
       const ds = publishedFor(d.moduleId);
       return { ...meta, ...d, dataset: ds, access };
     });
-  const st = getSettings();
-  res.json({ settings: st, dashboards: list, user: req.user, ai: { enabled: st.aiEnabled !== 'false', configured: aiConfigured(), voice: st.aiVoiceEnabled !== 'false' } });
+  const { teamsWebhookUrl, ...st } = getSettings();
+  res.json({ settings: { ...st, teamsConfigured: teamsWebhookUrl ? 'true' : 'false' }, dashboards: list, user: req.user, ai: { enabled: st.aiEnabled !== 'false', configured: aiConfigured(), voice: st.aiVoiceEnabled !== 'false' } });
 });
 
 const summaryCache = new Map<number, Buffer>();
@@ -215,6 +283,33 @@ admin.get('/consistency', requireCap('data'), (_req, res) => {
     .sort((a, b) => b.period.localeCompare(a.period));
   res.json({ groups });
 });
+
+// ------------------------------------------------------------------ data issues register
+admin.get('/issues', requireCap('data'), (_req, res) => res.json(listIssues()));
+
+admin.get('/issues/export', requireCap('data'), h(async (req, res) => {
+  const buf = await issuesWorkbook(getSettings().companyName, req.user!.email);
+  audit(req.user!.email, 'issue.export');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="Source-workbook-issue-log-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+  res.end(buf);
+}));
+
+admin.post('/issues/:key/teams', requireCap('data'), h(async (req, res) => {
+  const r = await shareIssueToTeams(str(req.params.key, 200), req.user!, str(req.body?.message, 1000) || undefined);
+  if (!r.ok) return res.status(400).json({ error: r.error });
+  audit(req.user!.email, 'issue.teams', req.params.key);
+  res.json(listIssues());
+}));
+
+/** Re-run validation on the published source workbooks (refreshes findings without re-uploading). */
+admin.post('/issues/recheck', requireCap('data'), h(async (req, res) => {
+  for (const m of MODULES) {
+    const meta = publishedFor(m.id);
+    if (meta) await revalidate(meta.id, req.user!.email);
+  }
+  res.json(listIssues());
+}));
 
 admin.get('/datasets', requireCap('data'), (req, res) => res.json({ datasets: listDatasets(str(req.query.module) || undefined) }));
 
@@ -378,16 +473,25 @@ admin.get('/audit', requireCap('audit'), (req, res) => {
   res.json({ entries: rows });
 });
 
+admin.post('/settings/teams-test', requireCap('config'), h(async (req, res) => {
+  const r = await postTeams('test', { title: 'Hulul Financial Intelligence is connected', text: `Test message sent by ${req.user!.name}. Data issues and payment requests will be posted to this channel.`, link: '/', accent: 'good' });
+  audit(req.user!.email, 'teams.test', undefined, r.ok ? 'ok' : r.error);
+  if (!r.ok) return res.status(400).json({ error: r.error });
+  res.json({ ok: true });
+}));
+
 admin.get('/settings', requireCap('config'), (_req, res) => res.json({ settings: getSettings() }));
 admin.put('/settings', requireCap('config'), h((req, res) => {
   const body = req.body?.settings ?? {};
   const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
     if (body[key] == null) continue;
-    let v = str(body[key], 120);
+    let v = str(body[key], key === 'teamsWebhookUrl' ? 2000 : 200);
     if (key === 'sessionHours') v = String(Math.min(Math.max(Number(v) || 12, 1), 168));
-    if (key === 'aiEnabled' || key === 'aiVoiceEnabled') v = v === 'false' ? 'false' : 'true';
-    if (!v) return res.status(400).json({ error: `${key} cannot be empty.` });
+    if (['aiEnabled', 'aiVoiceEnabled', 'teamsNotifyIssues', 'teamsNotifyPayments'].includes(key)) v = v === 'false' ? 'false' : 'true';
+    if (key === 'teamsWebhookUrl' && v && !validTeamsUrl(v)) return res.status(400).json({ error: 'The Teams webhook must be an https address on a Microsoft webhook host (webhook.office.com, logic.azure.com or powerplatform.com).' });
+    if (key === 'publicUrl' && v && !/^https?:\/\/[^\s/]+/i.test(v)) return res.status(400).json({ error: 'The public address must start with https://' });
+    if (!v && key !== 'teamsWebhookUrl' && key !== 'publicUrl') return res.status(400).json({ error: `${key} cannot be empty.` });
     stmt.run(key, v);
   }
   audit(req.user!.email, 'settings.update');
