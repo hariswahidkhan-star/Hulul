@@ -4,7 +4,7 @@
  * shared/engines, and a page in client/dashboards. Nothing else needs to change:
  * navigation, admin uploads, versioning, publishing and access are all generic.
  */
-import type ExcelJS from 'exceljs';
+import type { Book } from '../excel';
 import type { AnyDataset, CrossCheck, Headline, ModuleId, ModuleMeta, ValidationCheck } from '../../shared/types';
 import { MODULES } from '../../shared/modules';
 import { parseAp } from './ap';
@@ -28,7 +28,7 @@ export interface ParseOutcome<T extends AnyDataset = AnyDataset> {
  * A module parses either a fully loaded workbook (`parse`) or the raw file (`parseBuffer`), the latter
  * for very large workbooks that must be streamed.
  */
-export type Parser = { parse: (wb: ExcelJS.Workbook) => ParseOutcome } | { parseBuffer: (buf: Buffer) => Promise<ParseOutcome> };
+export type Parser = { parse: (wb: Book) => ParseOutcome } | { parseBuffer: (buf: Buffer) => Promise<ParseOutcome> };
 export type ModuleDef = ModuleMeta & Parser;
 
 const PARSERS: Record<ModuleId, Parser> = {
@@ -42,7 +42,7 @@ const PARSERS: Record<ModuleId, Parser> = {
 
 export const REGISTRY: ModuleDef[] = MODULES.map((m) => ({ ...m, ...PARSERS[m.id] }));
 
-export async function runParser(mod: ModuleDef, buf: Buffer, load: (b: Buffer) => Promise<ExcelJS.Workbook>): Promise<ParseOutcome> {
+export async function runParser(mod: ModuleDef, buf: Buffer, load: (b: Buffer) => Promise<Book>): Promise<ParseOutcome> {
   if ('parseBuffer' in mod) return mod.parseBuffer(buf);
   return mod.parse(await load(buf));
 }

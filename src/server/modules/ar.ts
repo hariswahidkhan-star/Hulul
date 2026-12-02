@@ -6,7 +6,7 @@
  *     Month, Aging Buckets, Receivables, Rec. Type
  *  2. Retention table: Customer, Name in English, ..., Total Grand, <13 bucket columns>, Month, Type
  */
-import type ExcelJS from 'exceljs';
+import type { Book } from '../excel';
 import type { ArDataset, ArRow, RetentionRow, ValidationCheck } from '../../shared/types';
 import { orderBuckets } from '../../shared/buckets';
 import { computeAr, defaultArFilters } from '../../shared/engines/ar';
@@ -34,7 +34,7 @@ const H = {
 };
 const REQUIRED = [H.customer, H.name, H.gl, H.glText, H.totalGrand, H.custTypeDesc, H.month, H.bucket, H.value];
 
-export function parseAr(wb: ExcelJS.Workbook): ParseOutcome<ArDataset> {
+export function parseAr(wb: Book): ParseOutcome<ArDataset> {
   const checks: ValidationCheck[] = [];
   const t = findTable(wb, REQUIRED);
   if (!t) {

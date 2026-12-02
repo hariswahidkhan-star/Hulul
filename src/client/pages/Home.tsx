@@ -21,6 +21,7 @@ export default function Home() {
   return (
     <>
       <div className="hero">
+        <img src="/hulul-mark.png" alt="" style={{ position: 'absolute', right: 28, top: '50%', transform: 'translateY(-50%)', height: 96, opacity: 0.9, zIndex: 1 }} className="hide-sm" />
         <div style={{ position: 'relative', zIndex: 1 }}>
           <div style={{ fontSize: 12, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#8fa6d6', fontWeight: 600 }}>{platform.settings.companyName} · {platform.settings.platformName}</div>
           <h1 style={{ marginTop: 6 }}>{greet}, {user.name.split(' ')[0]}</h1>

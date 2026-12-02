@@ -9,7 +9,7 @@
  *    forecast (monthly revenue & cost) and full-year prior-year actual revenue by channel.
  * All figures are recomputed by the shared engine and reconciled to the workbook's KPI rows.
  */
-import type ExcelJS from 'exceljs';
+import type { Book, Sheet } from '../excel';
 import type { ChannelSeries, KpiDataset, KpiInputKey, KpiPeriod, ValidationCheck } from '../../shared/types';
 import { computeChannels, computeKpis, KPI_ROWS, periodsForChannelMonth } from '../../shared/engines/kpi';
 import { monthLabel, normKey, type MonthKey } from '../../shared/util';
@@ -51,7 +51,7 @@ const CHANNELS: { name: string; aliases: string[] }[] = [
 const channelOf = (label: string) => CHANNELS.find((c) => c.aliases.includes(normKey(label)))?.name ?? null;
 
 /** Reads a header row of month dates in [c0, c1] and the matching value row. */
-function readMonthly(ws: ExcelJS.Worksheet, headerRow: number, valueRow: number, c0: number, c1: number): { months: MonthKey[]; values: number[] } {
+function readMonthly(ws: Sheet, headerRow: number, valueRow: number, c0: number, c1: number): { months: MonthKey[]; values: number[] } {
   const months: MonthKey[] = [];
   const values: number[] = [];
   for (let c = c0; c <= c1; c++) {
@@ -63,7 +63,7 @@ function readMonthly(ws: ExcelJS.Worksheet, headerRow: number, valueRow: number,
   return { months, values };
 }
 
-export function parseKpi(wb: ExcelJS.Workbook): ParseOutcome<KpiDataset> {
+export function parseKpi(wb: Book): ParseOutcome<KpiDataset> {
   const checks: ValidationCheck[] = [];
   const w = sheetByName(wb, 'Workings for DB');
   const sd = sheetByName(wb, 'Source Data');

@@ -5,7 +5,7 @@
  * the bank position block, the current-month collection and payment pipelines and the unbilled /
  * expected billing & collection schedule.
  */
-import type ExcelJS from 'exceljs';
+import type { Book, Sheet } from '../excel';
 import type { CashFlowDataset, CashLine, CashTx, ValidationCheck } from '../../shared/types';
 import { ledgerSum } from '../../shared/engines/cashflow';
 import { monthLabel, normKey, type MonthKey } from '../../shared/util';
@@ -13,13 +13,10 @@ import { asMonth, asNumber, asText, cellValue, findLabel, findTable, getCell, re
 import { compare, ParseError } from './checks';
 import type { ParseOutcome } from './registry';
 
-const formulaOf = (ws: ExcelJS.Worksheet, r: number, c: number): string => {
-  const v = ws.getRow(r).getCell(c).value as { formula?: string; sharedFormula?: string } | null;
-  return (v && typeof v === 'object' && (v.formula ?? v.sharedFormula)) || '';
-};
+const formulaOf = (ws: Sheet, r: number, c: number): string => ws.getRow(r).getCell(c).formula ?? '';
 const dateIso = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : asText(v as never));
 
-export function parseCashFlow(wb: ExcelJS.Workbook): ParseOutcome<CashFlowDataset> {
+export function parseCashFlow(wb: Book): ParseOutcome<CashFlowDataset> {
   const checks: ValidationCheck[] = [];
   const db = sheetByName(wb, 'DB - CF 4 CEO') ?? wb.worksheets.find((w) => findLabel(w, 'Cummulative Net Cash Flow', { col: 2, toRow: 40 }));
   if (!db) throw new ParseError('Cash-flow statement sheet ("DB - CF 4 CEO") not found.', [{ id: 'structure.sheet', category: 'structure', label: 'Statement sheet located', status: 'fail' }]);

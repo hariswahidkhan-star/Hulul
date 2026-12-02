@@ -4,9 +4,95 @@
  * so a re-exported workbook with re-ordered columns or renamed sheets still ingests.
  */
 import ExcelJS from 'exceljs';
+import { createRequire } from 'node:module';
+import { Readable } from 'node:stream';
 import { monthKeyFromDate, normKey, type MonthKey } from '../shared/util';
 
 export type Cell = string | number | boolean | Date | null;
+
+// ---------------------------------------------------------------------------------------------
+// Lightweight, memory-safe workbook model.
+// Workbooks are read with ExcelJS's *streaming* reader and only cells that hold a value or a
+// formula are kept. Source workbooks often declare up to ~1M formatted-but-empty rows (and
+// columns up to XFD); a full in-memory ExcelJS load of those exhausts a 512 MB server.
+// The model exposes the small subset of the ExcelJS API that the parsers use.
+// ---------------------------------------------------------------------------------------------
+
+const { slideFormula } = createRequire(import.meta.url)('exceljs/lib/utils/shared-formula') as {
+  slideFormula: (formula: string, from: string, to: string) => string;
+};
+
+export interface LiteCell {
+  value: ExcelJS.CellValue;
+  /** Formula text (shared formulas translated to this cell), or undefined. */
+  formula?: string;
+}
+
+const EMPTY_CELL: LiteCell = Object.freeze({ value: null }) as LiteCell;
+
+export class LiteRow {
+  readonly cells = new Map<number, LiteCell>();
+  cellCount = 0;
+  constructor(readonly number: number) {}
+  getCell(c: number): LiteCell {
+    return this.cells.get(c) ?? EMPTY_CELL;
+  }
+}
+
+export class Sheet {
+  readonly rows = new Map<number, LiteRow>();
+  rowCount = 0;
+  constructor(readonly name: string) {}
+  getRow(r: number): LiteRow {
+    return this.rows.get(r) ?? new LiteRow(r);
+  }
+}
+
+export class Book {
+  readonly worksheets: Sheet[] = [];
+  getWorksheet(name: string): Sheet | undefined {
+    return this.worksheets.find((w) => w.name === name);
+  }
+}
+
+/** Streams a workbook into the lightweight model. */
+export async function loadWorkbook(buf: Buffer): Promise<Book> {
+  const book = new Book();
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from(buf), {
+    sharedStrings: 'cache', styles: 'cache', hyperlinks: 'ignore', worksheets: 'emit', entries: 'emit',
+  } as never);
+  for await (const ws of reader as unknown as AsyncIterable<AsyncIterable<ExcelJS.Row> & { name?: string; id?: number }>) {
+    const sheet = new Sheet(ws.name ?? `Sheet${ws.id ?? book.worksheets.length + 1}`);
+    const masters = new Map<string, string>();
+    for await (const row of ws) {
+      let lite: LiteRow | null = null;
+      row.eachCell({ includeEmpty: false }, (cell, col) => {
+        const v = cell.value as ExcelJS.CellValue;
+        if (v == null || v === '') return;
+        let formula: string | undefined;
+        if (typeof v === 'object' && !(v instanceof Date)) {
+          const fv = v as { formula?: string; sharedFormula?: string; shareType?: string };
+          if (fv.formula) {
+            formula = fv.formula;
+            if (fv.shareType === 'shared') masters.set(cell.address, fv.formula);
+          } else if (fv.sharedFormula) {
+            const master = masters.get(fv.sharedFormula);
+            if (master) formula = slideFormula(master, fv.sharedFormula, cell.address);
+          }
+        }
+        const r: LiteRow = lite ?? (lite = new LiteRow(row.number));
+        r.cells.set(col, { value: v, formula });
+        if (col > r.cellCount) r.cellCount = col;
+      });
+      if (lite) {
+        sheet.rows.set(row.number, lite);
+        sheet.rowCount = row.number;
+      }
+    }
+    book.worksheets.push(sheet);
+  }
+  return book;
+}
 
 export function cellValue(v: ExcelJS.CellValue): Cell {
   if (v == null) return null;
@@ -22,7 +108,7 @@ export function cellValue(v: ExcelJS.CellValue): Cell {
   return v as Cell;
 }
 
-export function getCell(ws: ExcelJS.Worksheet, row: number, col: number): Cell {
+export function getCell(ws: Sheet, row: number, col: number): Cell {
   return cellValue(ws.getRow(row).getCell(col).value);
 }
 
@@ -59,7 +145,7 @@ export function asMonth(v: Cell): MonthKey | null {
 }
 
 export interface LocatedTable {
-  ws: ExcelJS.Worksheet;
+  ws: Sheet;
   headerRow: number;
   /** normalised header -> 1-based column index */
   cols: Map<string, number>;
@@ -67,7 +153,7 @@ export interface LocatedTable {
 }
 
 /** Finds the first worksheet containing a header row with all of the given headers. */
-export function findTable(wb: ExcelJS.Workbook, required: string[], scanRows = 15): LocatedTable | null {
+export function findTable(wb: Book, required: string[], scanRows = 15): LocatedTable | null {
   const req = required.map(normKey);
   for (const ws of wb.worksheets) {
     for (let r = 1; r <= Math.min(scanRows, ws.rowCount); r++) {
@@ -90,13 +176,13 @@ export function findTable(wb: ExcelJS.Workbook, required: string[], scanRows = 1
   return null;
 }
 
-export function sheetByName(wb: ExcelJS.Workbook, ...names: string[]): ExcelJS.Worksheet | null {
+export function sheetByName(wb: Book, ...names: string[]): Sheet | null {
   const wanted = names.map(normKey);
   return wb.worksheets.find((w) => wanted.includes(normKey(w.name))) ?? null;
 }
 
 /** Locate the first cell (row, col) on a sheet whose text equals the label. */
-export function findLabel(ws: ExcelJS.Worksheet, label: string, opts: { col?: number; fromRow?: number; toRow?: number; maxCol?: number } = {}): { row: number; col: number } | null {
+export function findLabel(ws: Sheet, label: string, opts: { col?: number; fromRow?: number; toRow?: number; maxCol?: number } = {}): { row: number; col: number } | null {
   const want = normKey(label);
   const from = opts.fromRow ?? 1;
   const to = Math.min(opts.toRow ?? ws.rowCount, ws.rowCount);
@@ -124,13 +210,6 @@ export function colLetter(c: number): string {
   return s;
 }
 
-export function ref(ws: ExcelJS.Worksheet, row: number, col: number): string {
+export function ref(ws: Sheet, row: number, col: number): string {
   return `${ws.name.trim()}!${colLetter(col)}${row}`;
-}
-
-export async function loadWorkbook(buf: Buffer): Promise<ExcelJS.Workbook> {
-  const wb = new ExcelJS.Workbook();
-  // ExcelJS types expect an ArrayBuffer-like Buffer.
-  await wb.xlsx.load(buf as unknown as ArrayBuffer);
-  return wb;
 }

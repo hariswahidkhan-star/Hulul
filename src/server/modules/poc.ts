@@ -5,7 +5,7 @@
  * "Varaince Analysis" (P&L budget / forecast / actual / prior year, by stream, region and business)
  * and "Income Statement_2026" (scenario model).
  */
-import type ExcelJS from 'exceljs';
+import type { Book, Sheet } from '../excel';
 import type { PnlLine, PocDataset, PocProject, ValidationCheck } from '../../shared/types';
 import { calcProject, computePoc, defaultPocFilters, scenarios, totals } from '../../shared/engines/poc';
 import { monthLabel, normKey, type MonthKey } from '../../shared/util';
@@ -53,7 +53,7 @@ const H: [string, RegExp][] = [
   ['endDate', /^end date$/],
 ];
 
-export function locateColumns(ws: ExcelJS.Worksheet, hdr: number): Map<string, number> {
+export function locateColumns(ws: Sheet, hdr: number): Map<string, number> {
   const out = new Map<string, number>();
   const headers: { c: number; t: string }[] = [];
   for (let c = 1; c <= 120; c++) {
@@ -75,7 +75,7 @@ export function locateColumns(ws: ExcelJS.Worksheet, hdr: number): Map<string, n
   return out;
 }
 
-export function parsePoc(wb: ExcelJS.Workbook): ParseOutcome<PocDataset> {
+export function parsePoc(wb: Book): ParseOutcome<PocDataset> {
   const checks: ValidationCheck[] = [];
   const ws = sheetByName(wb, 'Project Controls Sheet_All');
   if (!ws) throw new ParseError('"Project Controls Sheet_All" not found.', [{ id: 'structure.sheet', category: 'structure', label: 'Project register located', status: 'fail' }]);

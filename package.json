@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Hulul Financial Intelligence Platform \u2014 enterprise financial dashboards with admin-managed data sources.",
+  "description": "Hulul Financial Intelligence Platform — enterprise financial dashboards with admin-managed data sources.",
   "engines": {
     "node": ">=22.13"
   },
@@ -11,12 +11,14 @@
     "dev": "concurrently -k -n api,web -c blue,magenta \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "tsx watch --clear-screen=false src/server/index.ts",
     "dev:web": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
-    "start": "NODE_ENV=production tsx src/server/index.ts",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && npm run build:server",
+    "start": "NODE_ENV=production node --max-old-space-size=${NODE_HEAP_MB:-360} dist/server/index.js",
     "seed": "tsx src/server/scripts/seed.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:e2e": "node tests/e2e/functional.cjs"
+    "test:e2e": "node tests/e2e/functional.cjs",
+    "build:server": "esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=dist/server/index.js --log-level=warning",
+    "start:dev-ts": "NODE_ENV=production tsx src/server/index.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
@@ -38,6 +40,7 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^9.2.5",
+    "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
     "vitest": "^3.2.7"

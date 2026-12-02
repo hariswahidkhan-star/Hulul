@@ -4,7 +4,7 @@
  * Total Open Items, Local Currency, Month, Days Outstanding, Value), one row per
  * vendor × aging bucket × monthly snapshot.
  */
-import type ExcelJS from 'exceljs';
+import type { Book } from '../excel';
 import type { ApDataset, ApRow, ValidationCheck } from '../../shared/types';
 import { orderBuckets } from '../../shared/buckets';
 import { computeAp, defaultApFilters, previousSnapshot } from '../../shared/engines/ap';
@@ -25,7 +25,7 @@ const H = {
   value: 'Value',
 };
 
-export function parseAp(wb: ExcelJS.Workbook): ParseOutcome<ApDataset> {
+export function parseAp(wb: Book): ParseOutcome<ApDataset> {
   const checks: ValidationCheck[] = [];
   const t = findTable(wb, Object.values(H));
   if (!t) {

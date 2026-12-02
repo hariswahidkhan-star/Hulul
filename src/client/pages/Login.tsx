@@ -32,7 +32,7 @@ export default function Login() {
     <div className="login-wrap">
       <div className="login-art">
         <div className="brand" style={{ border: 0, padding: 0 }}>
-          <div className="brand-mark">H</div>
+          <img className="brand-logo" src="/hulul-mark.png" alt="" width={36} height={36} />
           <div>
             <div className="brand-name" style={{ color: '#fff' }}>Hulul</div>
             <div className="brand-sub">Financial Intelligence</div>
@@ -46,6 +46,7 @@ export default function Login() {
       </div>
       <div className="login-form">
         <form className="login-card" onSubmit={submit}>
+          <img src="/hulul-logo.png" alt="Hulul حلول" style={{ height: 64, width: 'auto', alignSelf: 'flex-start', marginBottom: 8 }} />
           <div>
             <h1 style={{ fontSize: 22 }}>Sign in</h1>
             <p className="muted" style={{ margin: '6px 0 0' }}>Use the account issued by your platform administrator.</p>

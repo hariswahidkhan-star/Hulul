@@ -36,7 +36,7 @@ export function Shell() {
     <div className={`shell ${navOpen ? 'nav-open' : ''}`}>
       <aside className="sidebar" aria-label="Primary navigation">
         <div className="brand">
-          <div className="brand-mark">{company.slice(0, 1).toUpperCase()}</div>
+          <img className="brand-logo" src="/hulul-mark.png" alt="" width={32} height={32} />
           <div>
             <div className="brand-name">{company}</div>
             <div className="brand-sub">{platform.settings.platformName}</div>
