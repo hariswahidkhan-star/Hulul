@@ -12,6 +12,7 @@ import { groupedBarsOption, rankBarsOption, trendOption } from '../lib/charts';
 import { downloadReport, stamp } from '../lib/exportExcel';
 import { useModuleData } from '../lib/useModuleData';
 import { useSession } from '../lib/session';
+import { DetailOnly, useDashAccess } from '../lib/access';
 
 const MODULE = 'cash-flow';
 
@@ -30,7 +31,9 @@ function Body({ ds, meta }: { ds: CashFlowDataset; meta: DatasetMeta }) {
   const [f, setF] = useState<CashFilters>(() => defaultCashFilters(ds));
   const [tab, setTab] = useState<'statement' | 'transactions' | 'position' | 'outlook'>('statement');
   const [txKind, setTxKind] = useState<'all' | 'receipt' | 'payment'>('all');
-  const [drill, setDrill] = useState<{ kind: 'receipt' | 'payment'; category: string } | null>(null);
+  const [drill, setDrillRaw] = useState<{ kind: 'receipt' | 'payment'; category: string } | null>(null);
+  const { canDetail } = useDashAccess();
+  const setDrill = (v: { kind: 'receipt' | 'payment'; category: string } | null) => (canDetail || v === null) && setDrillRaw(v);
   const v = useMemo(() => computeCash(ds, f), [ds, f]);
   const set = (p: Partial<CashFilters>) => setF((x) => ({ ...x, ...p }));
   const defaults = defaultCashFilters(ds);
@@ -134,7 +137,7 @@ function Body({ ds, meta }: { ds: CashFlowDataset; meta: DatasetMeta }) {
           <Panel className="span-7" title="Receipts vs payments" sub="Monthly cash in and cash out · (F) = forecast month · click a month to open its transactions">
             <Chart ariaLabel="Receipts vs payments" height={300}
               option={groupedBarsOption(t, v.months.map((_, k) => mLabel(v.idx[k])), [{ name: 'Receipts', values: v.months.map((m) => m.receipts) }, { name: 'Payments', values: v.months.map((m) => m.payments) }], { currency: cur, clickHint: 'Click to view transactions' })}
-              onClick={(p) => { const m = v.months[p.dataIndex].month; set({ from: m, to: m }); setTab('transactions'); }} />
+              onClick={(p) => { const m = v.months[p.dataIndex].month; set({ from: m, to: m }); if (canDetail) setTab('transactions'); }} />
           </Panel>
           <Panel className="span-5" title={v.filtered ? 'Opening + cumulative net (selected lines)' : 'Closing cash balance'} sub="Month-end balance">
             <Chart ariaLabel="Closing balance" height={300} option={trendOption(t, v.months.map((_, k) => mLabel(v.idx[k])), [{ name: 'Closing balance', values: v.months.map((m) => m.closing), area: true }], { currency: cur })} />
@@ -152,7 +155,8 @@ function Body({ ds, meta }: { ds: CashFlowDataset; meta: DatasetMeta }) {
         </div>
         <Panel title="Detail" flush actions={<Segmented value={tab} onChange={setTab} options={[{ value: 'statement', label: 'Statement' }, { value: 'transactions', label: 'Transactions' }, { value: 'position', label: 'Current month' }, { value: 'outlook', label: 'Billing outlook' }]} />}>
           {tab === 'statement' && <Statement v={v} ds={ds} mLabel={mLabel} onLine={(kind, category) => setDrill({ kind, category })} />}
-          {tab === 'transactions' && (
+          {(tab === 'transactions' || tab === 'position') && !canDetail && <div style={{ padding: 14 }}><DetailOnly what={tab === 'transactions' ? 'The transaction list' : 'The current-month pipelines'}><span /></DetailOnly></div>}
+          {tab === 'transactions' && canDetail && (
             <DataTable caption="Transactions" rows={txCats} rowKey={(r) => r.kind + r.docNumber + r.amount + r.category + r.date} pageSize={50} initialSort={{ key: 'date', dir: 'desc' }} searchPlaceholder="Search counterparty, document, text…"
               toolbar={<Segmented value={txKind} onChange={setTxKind} options={[{ value: 'all', label: 'All' }, { value: 'receipt', label: 'Receipts' }, { value: 'payment', label: 'Payments' }]} />}
               columns={[
@@ -165,7 +169,7 @@ function Body({ ds, meta }: { ds: CashFlowDataset; meta: DatasetMeta }) {
                 { key: 'amount', header: 'Amount', value: (r) => (r.kind === 'receipt' ? r.amount : -r.amount), format: 'amount', total: true },
               ]} />
           )}
-          {tab === 'position' && <Position ds={ds} />}
+          {tab === 'position' && canDetail && <Position ds={ds} />}
           {tab === 'outlook' && <Outlook ds={ds} />}
         </Panel>
       </div>

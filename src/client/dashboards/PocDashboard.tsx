@@ -12,6 +12,7 @@ import { groupedBarsOption, pairedBarsOption, rankBarsOption } from '../lib/char
 import { downloadReport, stamp } from '../lib/exportExcel';
 import { useModuleData } from '../lib/useModuleData';
 import { useSession } from '../lib/session';
+import { DetailOnly, useDashAccess } from '../lib/access';
 
 const MODULE = 'projects-poc';
 const BANDS: { value: PocFilters['pocBand']; label: string }[] = [
@@ -45,7 +46,9 @@ function Portfolio({ ds, meta }: { ds: PocDataset; meta: DatasetMeta }) {
   const t = useChartTokens();
   const { platform, user } = useSession();
   const [f, setF] = useState<PocFilters>(defaultPocFilters);
-  const [proj, setProj] = useState<string | null>(null);
+  const [proj, setProjRaw] = useState<string | null>(null);
+  const { canDetail } = useDashAccess();
+  const setProj = (v: string | null) => (canDetail || v === null) && setProjRaw(v);
   const v = useMemo(() => computePoc(ds, f), [ds, f]);
   const set = (p: Partial<PocFilters>) => setF((x) => ({ ...x, ...p }));
   const reset = () => setF(defaultPocFilters());
@@ -158,9 +161,11 @@ function Portfolio({ ds, meta }: { ds: PocDataset; meta: DatasetMeta }) {
               { key: 'c', header: 'Cost to date', value: (r) => r.t.costToDate, format: 'amount', total: true },
             ]} />
           </Panel>
+          <DetailOnly what="The project register">
           <Panel title="Project register" sub={`${v.rows.length} projects · as at ${asAt} · click a project for detail`} flush>
             <DataTable caption="Project register" rows={v.rows} columns={cols} rowKey={(r) => r.id + r.name} initialSort={{ key: 'unbilled', dir: 'desc' }} searchPlaceholder="Search project, customer, ID…" onRowClick={(r) => setProj(r.id)} />
           </Panel>
+          </DetailOnly>
         </div>
       )}
       <ProjectDrawer ds={ds} row={proj ? v.all.find((r) => r.id === proj) ?? null : null} onClose={() => setProj(null)} />

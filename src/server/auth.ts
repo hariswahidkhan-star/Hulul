@@ -5,6 +5,7 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { audit, db, getSettings, nowIso } from './db';
+import { hasAnyCap, hasCap, LEGACY_PERMISSIONS, normalisePermissions, type Capability, type Permissions } from '../shared/access';
 
 export type Role = 'admin' | 'viewer';
 export interface SessionUser {
@@ -13,6 +14,7 @@ export interface SessionUser {
   name: string;
   role: Role;
   mustChangePassword: boolean;
+  permissions: Permissions;
 }
 
 declare module 'express-serve-static-core' {
@@ -87,17 +89,42 @@ export function loadUser(req: Request, _res: Response, next: NextFunction) {
   if (token) {
     const row = db
       .prepare(
-        `SELECT u.id, u.email, u.name, u.role, u.must_change_password AS mcp FROM sessions s JOIN users u ON u.id = s.user_id
+        `SELECT u.id, u.email, u.name, u.role, u.must_change_password AS mcp, u.permissions_json AS pj FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`,
       )
-      .get(sha(token), nowIso()) as { id: number; email: string; name: string; role: Role; mcp: number } | undefined;
-    if (row) req.user = { id: row.id, email: row.email, name: row.name, role: row.role, mustChangePassword: !!row.mcp };
+      .get(sha(token), nowIso()) as { id: number; email: string; name: string; role: Role; mcp: number; pj: string | null } | undefined;
+    if (row) req.user = { id: row.id, email: row.email, name: row.name, role: row.role, mustChangePassword: !!row.mcp, permissions: parsePermissions(row.pj) };
   }
   next();
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
   if (!req.user) return res.status(401).json({ error: 'Authentication required.' });
+  next();
+}
+
+export function parsePermissions(json: string | null): Permissions {
+  if (json == null) return LEGACY_PERMISSIONS;
+  try {
+    return normalisePermissions(JSON.parse(json));
+  } catch {
+    return normalisePermissions({});
+  }
+}
+
+/** Requires a full administrator or the given capability. */
+export function requireCap(cap: Capability) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (!req.user) return res.status(401).json({ error: 'Authentication required.' });
+    if (!hasCap(req.user, cap)) return res.status(403).json({ error: 'You do not have permission for this action.' });
+    next();
+  };
+}
+
+/** Requires a full administrator or any administrative capability. */
+export function requireAnyCap(req: Request, res: Response, next: NextFunction) {
+  if (!req.user) return res.status(401).json({ error: 'Authentication required.' });
+  if (!hasAnyCap(req.user)) return res.status(403).json({ error: 'Administrator access required.' });
   next();
 }
 

@@ -28,7 +28,8 @@ export function Shell() {
   const nav = useNavigate();
   useEffect(() => setNavOpen(false), [loc.pathname]);
   if (!user || !platform) return null;
-  const isAdmin = user.role === 'admin';
+  const can = (c: 'data' | 'users' | 'config' | 'audit') => user.role === 'admin' || user.permissions.capabilities.includes(c);
+  const anyCap = user.role === 'admin' || user.permissions.capabilities.length > 0;
   const initials = user.name.split(/\s+/).map((s) => s[0]).slice(0, 2).join('').toUpperCase();
   const company = platform.settings.companyName;
 
@@ -55,27 +56,37 @@ export function Shell() {
                 {!d.dataset && <span className="nav-badge">no data</span>}
               </NavLink>
             ))}
-          {isAdmin && (
+          {anyCap && (
             <>
               <div className="nav-section">Administration</div>
               <NavLink to="/admin" end>
                 <ShieldCheck size={17} /> Control centre
               </NavLink>
-              <NavLink to="/admin/data">
-                <Database size={17} /> Data sources
-              </NavLink>
-              <NavLink to="/admin/dashboards">
-                <LayoutDashboard size={17} /> Dashboards
-              </NavLink>
-              <NavLink to="/admin/users">
-                <Users size={17} /> Users & access
-              </NavLink>
-              <NavLink to="/admin/audit">
-                <FileClock size={17} /> Audit log
-              </NavLink>
-              <NavLink to="/admin/settings">
-                <Settings size={17} /> Settings
-              </NavLink>
+              {can('data') && (
+                <NavLink to="/admin/data">
+                  <Database size={17} /> Data sources
+                </NavLink>
+              )}
+              {can('config') && (
+                <NavLink to="/admin/dashboards">
+                  <LayoutDashboard size={17} /> Dashboards
+                </NavLink>
+              )}
+              {can('users') && (
+                <NavLink to="/admin/users">
+                  <Users size={17} /> Users & access
+                </NavLink>
+              )}
+              {can('audit') && (
+                <NavLink to="/admin/audit">
+                  <FileClock size={17} /> Audit log
+                </NavLink>
+              )}
+              {can('config') && (
+                <NavLink to="/admin/settings">
+                  <Settings size={17} /> Settings
+                </NavLink>
+              )}
             </>
           )}
         </nav>
@@ -87,7 +98,7 @@ export function Shell() {
             <div className="user-name" title={user.email}>
               {user.name}
             </div>
-            <div className="user-role">{user.role}</div>
+            <div className="user-role">{user.role === 'admin' ? 'Administrator' : anyCap ? 'Manager' : 'User'}</div>
           </div>
           <button className="icon-btn" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title="Toggle theme">
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}

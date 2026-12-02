@@ -12,6 +12,7 @@ import { compareBarsOption, groupedBarsOption, rankBarsOption } from '../lib/cha
 import { downloadReport, stamp } from '../lib/exportExcel';
 import { useModuleData } from '../lib/useModuleData';
 import { useSession } from '../lib/session';
+import { DetailOnly, useDashAccess } from '../lib/access';
 
 const MODULE = 'unbilled-revenue';
 const bl = (k: string) => k.trim().replace(/\s+/g, ' ');
@@ -31,7 +32,9 @@ function Body({ ds, meta }: { ds: UnbilledDataset; meta: DatasetMeta }) {
   const [f, setF] = useState<UnbilledFilters>(defaultUnbilledFilters);
   const [groupView, setGroupView] = useState<'grouped' | 'detailed'>('detailed');
   const [tableView, setTableView] = useState<'customers' | 'projects' | 'entries'>('customers');
-  const [drill, setDrill] = useState<{ kind: 'customer' | 'project'; key: string } | null>(null);
+  const [drill, setDrillRaw] = useState<{ kind: 'customer' | 'project'; key: string } | null>(null);
+  const { canDetail } = useDashAccess();
+  const setDrill = (v: { kind: 'customer' | 'project'; key: string } | null) => (canDetail || v === null) && setDrillRaw(v);
   const v = useMemo(() => computeUnbilled(ds, f), [ds, f]);
   const set = (p: Partial<UnbilledFilters>) => setF((x) => ({ ...x, ...p }));
   const reset = () => setF(defaultUnbilledFilters());
@@ -167,7 +170,8 @@ function Body({ ds, meta }: { ds: UnbilledDataset; meta: DatasetMeta }) {
           <Panel title="Aging detail" sub={`As at ${asAt} · click a row to drill down`} flush actions={<Segmented value={tableView} onChange={setTableView} options={[{ value: 'customers', label: 'Customers' }, { value: 'projects', label: 'Projects' }, { value: 'entries', label: 'Ledger entries' }]} />}>
             {tableView === 'customers' && <DataTable caption="Unbilled by customer" rows={v.customers} columns={groupCols('customer')} rowKey={(r) => r.key} initialSort={{ key: 'total', dir: 'desc' }} onRowClick={(r) => setDrill({ kind: 'customer', key: r.key })} searchPlaceholder="Search customer…" />}
             {tableView === 'projects' && <DataTable caption="Unbilled by project" rows={v.projects} columns={groupCols('project')} rowKey={(r) => r.key} initialSort={{ key: 'total', dir: 'desc' }} onRowClick={(r) => setDrill({ kind: 'project', key: r.key })} searchPlaceholder="Search project, WBS or customer…" />}
-            {tableView === 'entries' && <DataTable caption="Ledger entries" rows={v.rows} columns={entryCols} rowKey={(r) => r.docNumber + r.wbs + r.amount + r.postingDate} initialSort={{ key: 'balance', dir: 'desc' }} searchPlaceholder="Search document, text, project…" pageSize={50} />}
+            {tableView === 'entries' && !canDetail && <div style={{ padding: 14 }}><DetailOnly what="The ledger entry list"><span /></DetailOnly></div>}
+            {tableView === 'entries' && canDetail && <DataTable caption="Ledger entries" rows={v.rows} columns={entryCols} rowKey={(r) => r.docNumber + r.wbs + r.amount + r.postingDate} initialSort={{ key: 'balance', dir: 'desc' }} searchPlaceholder="Search document, text, project…" pageSize={50} />}
           </Panel>
         </div>
       )}

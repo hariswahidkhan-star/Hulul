@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { SessionProvider, useSession } from './lib/session';
+import { hasAnyCap, hasCap, type Capability } from '@shared/access';
 import { Shell } from './components/Shell';
 import { Loader, ToastHost, Empty } from './components/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -34,22 +35,22 @@ const DASHBOARDS: Record<string, LazyExoticComponent<ComponentType>> = {
   'projects-poc': PocDashboard,
 };
 
-function RequireAuth({ children, admin }: { children: ReactNode; admin?: boolean }) {
+function RequireAuth({ children, cap }: { children: ReactNode; cap?: Capability | 'any' }) {
   const { user, loading } = useSession();
   const loc = useLocation();
   if (loading) return <Loader label="Starting…" />;
   if (!user) return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   if (user.mustChangePassword && loc.pathname !== '/account/password') return <Navigate to="/account/password" replace />;
-  if (admin && user.role !== 'admin') return <Navigate to="/" replace />;
+  if (cap && !(cap === 'any' ? hasAnyCap(user) : hasCap(user, cap))) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
 function DashboardRoute() {
   const { id } = useParams();
-  const { platform, user } = useSession();
+  const { platform } = useSession();
   const Comp = id ? DASHBOARDS[id] : undefined;
   const d = platform?.dashboards.find((x) => x.moduleId === id);
-  if (!Comp || !d || (!d.enabled && user?.role !== 'admin')) {
+  if (!Comp || !d) {
     return <div className="panel"><Empty title="Dashboard not available">This dashboard does not exist or has been disabled by an administrator.</Empty></div>;
   }
   return <Comp key={id} />;
@@ -71,13 +72,13 @@ export function App() {
             <Route index element={page(<Home />)} />
             <Route path="d/:id" element={page(<DashboardRoute />)} />
             <Route path="account/password" element={page(<ChangePassword />)} />
-            <Route path="admin" element={<RequireAuth admin>{page(<AdminOverview />)}</RequireAuth>} />
-            <Route path="admin/data" element={<RequireAuth admin>{page(<DataSources />)}</RequireAuth>} />
-            <Route path="admin/data/:id" element={<RequireAuth admin>{page(<DatasetDetail />)}</RequireAuth>} />
-            <Route path="admin/dashboards" element={<RequireAuth admin>{page(<DashboardsAdmin />)}</RequireAuth>} />
-            <Route path="admin/users" element={<RequireAuth admin>{page(<UsersAdmin />)}</RequireAuth>} />
-            <Route path="admin/audit" element={<RequireAuth admin>{page(<AuditLog />)}</RequireAuth>} />
-            <Route path="admin/settings" element={<RequireAuth admin>{page(<SettingsAdmin />)}</RequireAuth>} />
+            <Route path="admin" element={<RequireAuth cap="any">{page(<AdminOverview />)}</RequireAuth>} />
+            <Route path="admin/data" element={<RequireAuth cap="data">{page(<DataSources />)}</RequireAuth>} />
+            <Route path="admin/data/:id" element={<RequireAuth cap="data">{page(<DatasetDetail />)}</RequireAuth>} />
+            <Route path="admin/dashboards" element={<RequireAuth cap="config">{page(<DashboardsAdmin />)}</RequireAuth>} />
+            <Route path="admin/users" element={<RequireAuth cap="users">{page(<UsersAdmin />)}</RequireAuth>} />
+            <Route path="admin/audit" element={<RequireAuth cap="audit">{page(<AuditLog />)}</RequireAuth>} />
+            <Route path="admin/settings" element={<RequireAuth cap="config">{page(<SettingsAdmin />)}</RequireAuth>} />
             <Route path="*" element={<div className="panel"><Empty title="Page not found">The page you requested does not exist.</Empty></div>} />
           </Route>
         </Routes>

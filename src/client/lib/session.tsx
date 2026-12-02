@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { DashboardConfig, DatasetMeta, ModuleMeta } from '@shared/types';
 import { api } from './api';
+import type { AccessLevel, Permissions } from '@shared/access';
 
 export interface SessionUser {
   id: number;
@@ -8,9 +9,10 @@ export interface SessionUser {
   name: string;
   role: 'admin' | 'viewer';
   mustChangePassword: boolean;
+  permissions: Permissions;
 }
 
-export type PlatformDashboard = ModuleMeta & DashboardConfig & { dataset: DatasetMeta | null };
+export type PlatformDashboard = ModuleMeta & DashboardConfig & { dataset: DatasetMeta | null; access: AccessLevel };
 
 export interface Platform {
   settings: Record<string, string>;

@@ -13,6 +13,7 @@ import { downloadReport, stamp } from '../lib/exportExcel';
 import { useModuleData } from '../lib/useModuleData';
 import { useSession } from '../lib/session';
 import { useTheme } from '../lib/theme';
+import { DetailOnly, useDashAccess } from '../lib/access';
 
 const MODULE = 'ap-aging';
 const bucketLabel = (k: string) => k.replace(/\s+/g, ' ').replace(/\bD\b/g, 'd').replace('<', '<').trim();
@@ -32,7 +33,9 @@ function ApBody({ ds, meta }: { ds: ApDataset; meta: DatasetMeta }) {
   const { platform, user } = useSession();
   const [f, setF] = useState<ApFilters>(() => defaultApFilters(ds));
   const [groupMode, setGroupMode] = useState<'grouped' | 'detailed'>('grouped');
-  const [vendor, setVendor] = useState<string | null>(null);
+  const [vendor, setVendorRaw] = useState<string | null>(null);
+  const { canDetail } = useDashAccess();
+  const setVendor = (v: string | null) => (canDetail || v === null) && setVendorRaw(v);
   const v = useMemo(() => computeAp(ds, f), [ds, f]);
   const cur = ds.currency;
   const set = (patch: Partial<ApFilters>) => setF((x) => ({ ...x, ...patch }));
@@ -229,7 +232,7 @@ function ApBody({ ds, meta }: { ds: ApDataset; meta: DatasetMeta }) {
             <Panel className="span-7" title="Top 10 payable balances" sub={`Net balance per vendor, ${monthLabel(f.month, true)} · click a vendor for details`}>
               {v.top10.length ? (
                 <>
-                  <Chart ariaLabel="Top 10 vendors" height={330} option={rankBarsOption(t, v.top10.map((x) => ({ label: x.name, value: x.amount, sub: x.vendor })), { currency: cur, shareOf: v.current.net, clickHint: 'Click for vendor drill-down' })} onClick={(p) => setVendor(v.top10[v.top10.length - 1 - p.dataIndex].vendor)} />
+                  <Chart ariaLabel="Top 10 vendors" height={330} option={rankBarsOption(t, v.top10.map((x) => ({ label: x.name, value: x.amount, sub: x.vendor })), { currency: cur, shareOf: v.current.net, clickHint: canDetail ? 'Click for vendor drill-down' : undefined })} onClick={(p) => setVendor(v.top10[v.top10.length - 1 - p.dataIndex].vendor)} />
                   <div className="muted" style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--hairline)', paddingTop: 8 }}>
                     <span>Other payables (advances adjusted)</span>
                     <span className="num">{cur} {fmtAmount(v.otherAmount, 0)} · {fmtPct(v.current.net ? v.otherAmount / v.current.net : null)}</span>
@@ -256,9 +259,11 @@ function ApBody({ ds, meta }: { ds: ApDataset; meta: DatasetMeta }) {
             </Panel>
           </div>
 
+          <DetailOnly what="The vendor-wise aging table">
           <Panel title="Vendor-wise aging" sub={`${monthLabel(f.month, true)} · ${v.vendorLines.filter((x) => x.total !== 0).length} vendors with a balance${f.compareMonth ? `, plus vendors settled since ${monthLabel(f.compareMonth)}` : ''} · click a row for the vendor drill-down`} flush>
             <DataTable caption="Vendor-wise aging" rows={v.vendorLines.filter((x) => x.total !== 0 || x.previous !== 0)} columns={vendorCols} rowKey={(r) => r.vendor} initialSort={{ key: 'total', dir: 'desc' }} searchPlaceholder="Search vendor name or code…" onRowClick={(r) => setVendor(r.vendor)} />
           </Panel>
+          </DetailOnly>
 
           <Panel title="Month-on-month aging" sub="Net payables by aging bucket for every snapshot in the trend range. Shading intensity reflects amount." flush>
             <div className="table-wrap" style={{ maxHeight: 520 }}>

@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS settings (
 `);
 
 // Lightweight migrations for databases created by earlier versions.
+const userCols = new Set((db.prepare('PRAGMA table_info(users)').all() as { name: string }[]).map((c) => c.name));
+if (!userCols.has('permissions_json')) db.exec("ALTER TABLE users ADD COLUMN permissions_json TEXT");
 const datasetCols = new Set((db.prepare('PRAGMA table_info(datasets)').all() as { name: string }[]).map((c) => c.name));
 for (const [col, ddl] of [['headline_json', "TEXT NOT NULL DEFAULT '[]'"], ['crosscheck_json', "TEXT NOT NULL DEFAULT '[]'"]] as const) {
   if (!datasetCols.has(col)) db.exec(`ALTER TABLE datasets ADD COLUMN ${col} ${ddl}`);

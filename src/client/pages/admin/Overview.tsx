@@ -23,7 +23,7 @@ export default function AdminOverview() {
   const [c, setC] = useState<Consistency | null>(null);
   useEffect(() => {
     api.get<Overview>('/api/admin/overview').then(setO);
-    api.get<Consistency>('/api/admin/consistency').then(setC);
+    api.get<Consistency>('/api/admin/consistency').then(setC).catch(() => setC({ groups: [] }));
   }, []);
   if (!o) return <Loader />;
   const live = o.modules.filter((m) => m.published).length;

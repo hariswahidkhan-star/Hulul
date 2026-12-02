@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, ChevronDown, CircleSlash, Info, Loader2, X, XCircle, Download, Database } from 'lucide-react';
 import type { CheckStatus } from '@shared/types';
+import { useDashAccess } from '../lib/access';
 import { fmtAmount, fmtCompact, fmtPct } from '@shared/util';
 
 // ---------------------------------------------------------------- Panel
@@ -346,6 +347,8 @@ export function ToastHost() {
 // ---------------------------------------------------------------- Export button
 export function ExportButton({ onExport, label = 'Download Excel', disabled }: { onExport: () => Promise<void>; label?: string; disabled?: boolean }) {
   const [busy, setBusy] = useState(false);
+  const { canExport } = useDashAccess();
+  if (!canExport) return null;
   return (
     <button
       className="btn btn-export"

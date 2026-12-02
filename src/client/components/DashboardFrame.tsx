@@ -5,7 +5,8 @@ import { Eye, FileSpreadsheet, ShieldCheck } from 'lucide-react';
 import type { DatasetMeta, ValidationReport } from '@shared/types';
 import { api } from '../lib/api';
 import type { LoadState } from '../lib/useModuleData';
-import { useSession } from '../lib/session';
+import { AccessCtx, useCaps } from '../lib/access';
+import { LEVELS } from '@shared/access';
 import { Alert, Drawer, Empty, Loader, ValidationBadge } from './ui';
 import { ValidationReportView } from './ValidationReportView';
 
@@ -26,7 +27,7 @@ export function DashboardFrame<T>(props: {
   actions?: (v: { data: T; meta: DatasetMeta }) => ReactNode;
   children: (v: { data: T; meta: DatasetMeta }) => ReactNode;
 }) {
-  const { user } = useSession();
+  const caps = useCaps();
   const [reportOpen, setReportOpen] = useState(false);
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -47,14 +48,14 @@ export function DashboardFrame<T>(props: {
             title={s.status === 'empty' ? 'No published data yet' : 'This dashboard could not be loaded'}
             icon={<FileSpreadsheet size={20} />}
             action={
-              user?.role === 'admin' && s.status === 'empty' ? (
+              caps.can('data') && s.status === 'empty' ? (
                 <Link className="btn btn-primary" to={`/admin/data?module=${props.moduleId}`}>
                   Upload source workbook
                 </Link>
               ) : undefined
             }
           >
-            {s.status === 'empty' ? (user?.role === 'admin' ? 'Upload and publish the source workbook from the admin panel to activate this dashboard.' : 'An administrator has not published data for this dashboard yet.') : s.message}
+            {s.status === 'empty' ? (caps.can('data') ? 'Upload and publish the source workbook from the admin panel to activate this dashboard.' : 'An administrator has not published data for this dashboard yet.') : s.message}
           </Empty>
         </div>
       </>
@@ -98,6 +99,7 @@ export function DashboardFrame<T>(props: {
         </div>
         <div className="head-actions">
           <span ref={setSlot} style={{ display: 'contents' }} />
+          {s.value.access !== 'export' && <span className="badge badge-info" title={LEVELS.find((l) => l.value === s.value.access)?.description}>Access: {LEVELS.find((l) => l.value === s.value.access)?.label}</span>}
           {s.preview && (
             <span className="badge badge-warn">
               <Eye size={12} /> Preview
@@ -106,7 +108,9 @@ export function DashboardFrame<T>(props: {
           {props.actions?.({ data, meta })}
         </div>
       </div>
-      <SlotCtx.Provider value={slot}>{props.children({ data, meta })}</SlotCtx.Provider>
+      <AccessCtx.Provider value={s.value.access}>
+        <SlotCtx.Provider value={slot}>{props.children({ data, meta })}</SlotCtx.Provider>
+      </AccessCtx.Provider>
       <Drawer
         open={reportOpen}
         onClose={() => setReportOpen(false)}

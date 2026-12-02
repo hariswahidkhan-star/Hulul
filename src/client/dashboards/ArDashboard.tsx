@@ -15,6 +15,7 @@ import { downloadReport, stamp } from '../lib/exportExcel';
 import { useModuleData } from '../lib/useModuleData';
 import { useSession } from '../lib/session';
 import { useTheme } from '../lib/theme';
+import { DetailOnly, useDashAccess } from '../lib/access';
 
 const MODULE = 'ar-aging';
 const title = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
@@ -35,7 +36,9 @@ function ArBody({ ds, meta }: { ds: ArDataset; meta: DatasetMeta }) {
   const [f, setF] = useState<ArFilters>(() => defaultArFilters(ds));
   const [groupMode, setGroupMode] = useState<'grouped' | 'detailed'>('grouped');
   const [agingView, setAgingView] = useState<'receivable' | 'retention'>('receivable');
-  const [customer, setCustomer] = useState<string | null>(null);
+  const [customer, setCustomerRaw] = useState<string | null>(null);
+  const { canDetail } = useDashAccess();
+  const setCustomer = (v: string | null) => (canDetail || v === null) && setCustomerRaw(v);
   const v = useMemo(() => computeAr(ds, f), [ds, f]);
   const cur = ds.currency;
   const set = (patch: Partial<ArFilters>) => setF((x) => ({ ...x, ...patch }));
@@ -220,7 +223,7 @@ function ArBody({ ds, meta }: { ds: ArDataset; meta: DatasetMeta }) {
               {v.top10.length ? (
                 <>
                   <Chart ariaLabel="Top 10 customers" height={330}
-                    option={rankBarsOption(t, v.top10.map((x) => ({ label: x.recType === 'Retention' ? `${x.name} · retention` : x.name, value: x.amount, sub: `${x.customer} · ${x.recType}` })), { currency: cur, shareOf: v.current.total, clickHint: 'Click for customer drill-down' })}
+                    option={rankBarsOption(t, v.top10.map((x) => ({ label: x.recType === 'Retention' ? `${x.name} · retention` : x.name, value: x.amount, sub: `${x.customer} · ${x.recType}` })), { currency: cur, shareOf: v.current.total, clickHint: canDetail ? 'Click for customer drill-down' : undefined })}
                     onClick={(p) => setCustomer(v.top10[v.top10.length - 1 - p.dataIndex].customer)} />
                   <div className="muted" style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', borderTop: '1px solid var(--hairline)', paddingTop: 8 }}>
                     <span>Other customers</span>
@@ -242,9 +245,11 @@ function ArBody({ ds, meta }: { ds: ArDataset; meta: DatasetMeta }) {
             </Panel>
           </div>
 
+          <DetailOnly what="The customer-wise aging table">
           <Panel title="Customer-wise aging" sub={`${monthLabel(f.month, true)} · ${v.customerLines.filter((x) => x.total !== 0).length} customers with a balance${f.compareMonth ? `, plus customers settled since ${monthLabel(f.compareMonth)}` : ''} · click a row for the customer drill-down`} flush>
             <DataTable caption="Customer-wise aging" rows={v.customerLines.filter((c) => c.total !== 0 || c.previous !== 0)} columns={custCols} rowKey={(r) => r.customer} initialSort={{ key: 'total', dir: 'desc' }} searchPlaceholder="Search customer name or code…" onRowClick={(r) => setCustomer(r.customer)} />
           </Panel>
+          </DetailOnly>
 
           <Panel title="Month-on-month aging" sub="Receivables by aging bucket for every snapshot in the trend range · click a row to select the month" flush>
             <div className="table-wrap" style={{ maxHeight: 520 }}>

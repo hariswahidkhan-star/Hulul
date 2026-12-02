@@ -3,10 +3,13 @@ import multer from 'multer';
 import { MODULES } from '../../shared/modules';
 import type { DashboardConfig, ModuleId } from '../../shared/types';
 import {
-  clearFailures, clearSessionCookie, createSession, destroySession, hashPassword, isThrottled, recordFailure, requireAdmin, requireAuth,
+  clearFailures, clearSessionCookie, createSession, destroySession, hashPassword, isThrottled, recordFailure, requireAnyCap, requireAuth, requireCap, parsePermissions,
   sessionToken, setSessionCookie, validatePasswordStrength, verifyPassword,
 } from '../auth';
 import { audit, db, DEFAULT_SETTINGS, getSettings, nowIso } from '../db';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { atLeast, CAPABILITIES, hasCap, LEVELS, levelFor, normalisePermissions, type AccessLevel, type Capability, type Permissions } from '../../shared/access';
+import { redactForSummary } from '../redact';
 import { getDataGz, getMeta, getReport, getSource, ingest, listDatasets, publish, publishedCrossChecks, publishedFor, remove, unpublish, UploadError } from '../datasets';
 
 export const api = Router();
@@ -75,44 +78,64 @@ api.post('/auth/password', requireAuth, h((req, res) => {
 
 // ------------------------------------------------------------------ platform (signed-in users)
 api.get('/platform', requireAuth, (req, res) => {
-  const isAdmin = req.user!.role === 'admin';
+  const canConfig = hasCap(req.user!, 'config') || hasCap(req.user!, 'data');
   const list = dashboards()
-    .filter((d) => d.enabled || isAdmin)
-    .map((d) => {
+    .map((d) => ({ d, access: levelFor(req.user!, d.moduleId) }))
+    .filter(({ d, access }) => access !== 'none' && (d.enabled || canConfig))
+    .map(({ d, access }) => {
       const meta = MODULES.find((m) => m.id === d.moduleId)!;
       const ds = publishedFor(d.moduleId);
-      return { ...meta, ...d, dataset: ds };
+      return { ...meta, ...d, dataset: ds, access };
     });
   res.json({ settings: getSettings(), dashboards: list, user: req.user });
 });
+
+const summaryCache = new Map<number, Buffer>();
+/** Summary-level copy of a dataset with record-level data removed (cached per dataset version). */
+function summaryGz(id: number): Buffer {
+  let gz = summaryCache.get(id);
+  if (!gz) {
+    const full = JSON.parse(gunzipSync(getDataGz(id)!).toString('utf8'));
+    gz = gzipSync(JSON.stringify(redactForSummary(full)));
+    if (summaryCache.size > 20) summaryCache.clear();
+    summaryCache.set(id, gz);
+  }
+  return gz;
+}
 
 /** Published dataset for a module. Admins may preview any version with ?datasetId=. */
 api.get('/modules/:id/data', requireAuth, (req, res) => {
   const moduleId = req.params.id;
   const dash = dashboards().find((d) => d.moduleId === moduleId);
   if (!dash) return res.status(404).json({ error: 'Unknown dashboard.' });
-  const isAdmin = req.user!.role === 'admin';
-  if (!dash.enabled && !isAdmin) return res.status(403).json({ error: 'This dashboard is disabled.' });
+  const access = levelFor(req.user!, moduleId);
+  if (access === 'none') return res.status(403).json({ error: 'You do not have access to this dashboard.' });
+  const canData = hasCap(req.user!, 'data');
+  if (!dash.enabled && !canData && !hasCap(req.user!, 'config')) return res.status(403).json({ error: 'This dashboard is disabled.' });
   let meta = publishedFor(moduleId);
   if (req.query.datasetId) {
-    if (!isAdmin) return res.status(403).json({ error: 'Only administrators can preview unpublished versions.' });
+    if (!canData) return res.status(403).json({ error: 'Only data administrators can preview unpublished versions.' });
     meta = getMeta(Number(req.query.datasetId));
     if (!meta || meta.moduleId !== moduleId) return res.status(404).json({ error: 'Dataset not found.' });
   }
   if (!meta) return res.status(404).json({ error: 'No published data for this dashboard yet.', code: 'NO_DATA' });
-  const gz = getDataGz(meta.id)!;
+  const gz = access === 'summary' ? summaryGz(meta.id) : getDataGz(meta.id)!;
   const report = getReport(meta.id)!;
+  res.setHeader('X-Access-Level', access);
   res.setHeader('X-Dataset-Meta', encodeURIComponent(JSON.stringify(meta)));
   res.setHeader('X-Validation-Summary', encodeURIComponent(JSON.stringify({ status: report.status, summary: report.summary })));
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Encoding', 'gzip');
   res.setHeader('Cache-Control', 'private, no-cache');
-  res.setHeader('ETag', `"ds-${meta.id}"`);
-  if (req.headers['if-none-match'] === `"ds-${meta.id}"`) return res.status(304).end();
+  const etag = `"ds-${meta.id}-${access === 'summary' ? 's' : 'f'}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Vary', 'Cookie');
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
   res.end(gz);
 });
 
 api.get('/modules/:id/validation', requireAuth, (req, res) => {
+  if (levelFor(req.user!, req.params.id) === 'none') return res.status(403).json({ error: 'You do not have access to this dashboard.' });
   const meta = publishedFor(req.params.id);
   if (!meta) return res.status(404).json({ error: 'No published data.' });
   res.json({ meta, report: getReport(meta.id) });
@@ -120,7 +143,7 @@ api.get('/modules/:id/validation', requireAuth, (req, res) => {
 
 // ------------------------------------------------------------------ admin
 const admin = Router();
-admin.use(requireAdmin);
+admin.use(requireAnyCap);
 
 admin.get('/overview', (_req, res) => {
   const users = db.prepare('SELECT COUNT(*) AS n, SUM(active) AS a FROM users').get() as { n: number; a: number };
@@ -136,7 +159,7 @@ admin.get('/overview', (_req, res) => {
  * Cross-dashboard consistency: the same figure reported by different published datasets
  * (e.g. the unbilled revenue balance appears in the KPI, POC, cash-flow and unbilled-ledger workbooks).
  */
-admin.get('/consistency', (_req, res) => {
+admin.get('/consistency', requireCap('data'), (_req, res) => {
   const all = publishedCrossChecks();
   const byKey = new Map<string, typeof all>();
   for (const c of all) {
@@ -153,9 +176,9 @@ admin.get('/consistency', (_req, res) => {
   res.json({ groups });
 });
 
-admin.get('/datasets', (req, res) => res.json({ datasets: listDatasets(str(req.query.module) || undefined) }));
+admin.get('/datasets', requireCap('data'), (req, res) => res.json({ datasets: listDatasets(str(req.query.module) || undefined) }));
 
-admin.post('/datasets', upload.single('file'), h(async (req, res) => {
+admin.post('/datasets', requireCap('data'), upload.single('file'), h(async (req, res) => {
   const moduleId = str(req.body?.moduleId, 50);
   if (!req.file) return res.status(400).json({ error: 'Attach a workbook file.' });
   try {
@@ -170,13 +193,13 @@ admin.post('/datasets', upload.single('file'), h(async (req, res) => {
   }
 }));
 
-admin.get('/datasets/:id', (req, res) => {
+admin.get('/datasets/:id', requireCap('data'), (req, res) => {
   const meta = getMeta(Number(req.params.id));
   if (!meta) return res.status(404).json({ error: 'Dataset not found.' });
   res.json({ meta, report: getReport(meta.id) });
 });
 
-admin.get('/datasets/:id/source', (req, res) => {
+admin.get('/datasets/:id/source', requireCap('data'), (req, res) => {
   const src = getSource(Number(req.params.id));
   if (!src) return res.status(404).json({ error: 'Dataset not found.' });
   audit(req.user!.email, 'dataset.download-source', `#${req.params.id}`, src.fileName);
@@ -194,15 +217,15 @@ const withUploadError = (fn: Handler): Handler => (req, res) => {
   }
 };
 
-admin.post('/datasets/:id/publish', withUploadError((req, res) => res.json({ meta: publish(Number(req.params.id), req.user!.email, req.body?.acknowledgeFailures === true) })));
-admin.post('/datasets/:id/unpublish', withUploadError((req, res) => res.json({ meta: unpublish(Number(req.params.id), req.user!.email) })));
-admin.delete('/datasets/:id', withUploadError((req, res) => {
+admin.post('/datasets/:id/publish', requireCap('data'), withUploadError((req, res) => res.json({ meta: publish(Number(req.params.id), req.user!.email, req.body?.acknowledgeFailures === true) })));
+admin.post('/datasets/:id/unpublish', requireCap('data'), withUploadError((req, res) => res.json({ meta: unpublish(Number(req.params.id), req.user!.email) })));
+admin.delete('/datasets/:id', requireCap('data'), withUploadError((req, res) => {
   remove(Number(req.params.id), req.user!.email);
   res.json({ ok: true });
 }));
 
-admin.get('/dashboards', (_req, res) => res.json({ dashboards: dashboards() }));
-admin.put('/dashboards', h((req, res) => {
+admin.get('/dashboards', requireCap('config'), (_req, res) => res.json({ dashboards: dashboards() }));
+admin.put('/dashboards', requireCap('config'), h((req, res) => {
   const items = Array.isArray(req.body?.dashboards) ? req.body.dashboards : null;
   if (!items) return res.status(400).json({ error: 'dashboards array required.' });
   const stmt = db.prepare('UPDATE dashboards SET title = ?, description = ?, enabled = ?, sort_order = ? WHERE module_id = ?');
@@ -215,55 +238,98 @@ admin.put('/dashboards', h((req, res) => {
   res.json({ dashboards: dashboards() });
 }));
 
-admin.get('/users', (_req, res) => {
-  res.json({ users: db.prepare('SELECT id, email, name, role, active, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt FROM users ORDER BY email').all() });
+// ---- Users & access. Full administrators manage everyone; holders of the "users" capability manage
+// non-administrators and may only grant capabilities they hold themselves.
+type UserRow = { id: number; email: string; name: string; role: 'admin' | 'viewer'; active: number; mustChangePassword: number; createdAt: string; lastLoginAt: string | null; pj: string | null };
+const USER_COLS = 'id, email, name, role, active, must_change_password AS mustChangePassword, created_at AS createdAt, last_login_at AS lastLoginAt, permissions_json AS pj';
+const publicUser = (u: UserRow) => ({ id: u.id, email: u.email, name: u.name, role: u.role, active: u.active, mustChangePassword: u.mustChangePassword, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt, permissions: parsePermissions(u.pj) });
+const describePerms = (role: string, p: Permissions) =>
+  role === 'admin' ? 'full administrator' : `dashboards ${Object.entries(p.dashboards).map(([k, v]) => `${k}=${v}`).join(', ') || '—'}; default ${p.defaultLevel}; rights ${p.capabilities.join(', ') || 'none'}`;
+
+/** Validates a permissions payload against what the acting user may grant. */
+function grantable(actor: NonNullable<Request['user']>, raw: unknown): { perms?: Permissions; error?: string } {
+  const perms = normalisePermissions(raw);
+  for (const k of Object.keys(perms.dashboards)) if (!MODULES.some((m) => m.id === k)) delete perms.dashboards[k as keyof Permissions['dashboards']];
+  if (actor.role !== 'admin') {
+    const missing = perms.capabilities.filter((c: Capability) => !hasCap(actor, c));
+    if (missing.length) return { error: `You cannot grant rights you do not hold: ${missing.join(', ')}.` };
+    // dashboards: cannot grant a higher level than the actor's own
+    for (const m of MODULES) {
+      const want: AccessLevel = perms.dashboards[m.id] ?? perms.defaultLevel;
+      if (!atLeast(levelFor(actor, m.id), want)) return { error: `You cannot grant more than your own access to ${m.title}.` };
+    }
+  }
+  return { perms };
+}
+
+const canManage = (actor: NonNullable<Request['user']>, target: { role: string }) => actor.role === 'admin' || target.role !== 'admin';
+
+admin.get('/users', requireCap('users'), (_req, res) => {
+  res.json({
+    users: (db.prepare(`SELECT ${USER_COLS} FROM users ORDER BY email`).all() as UserRow[]).map(publicUser),
+    levels: LEVELS,
+    capabilities: CAPABILITIES,
+    modules: MODULES.map((m) => ({ id: m.id, title: m.title, shortTitle: m.shortTitle, category: m.category })),
+  });
 });
 
-admin.post('/users', h((req, res) => {
+admin.post('/users', requireCap('users'), h((req, res) => {
   const email = str(req.body?.email, 200).toLowerCase();
   const name = str(req.body?.name, 120);
   const role = req.body?.role === 'admin' ? 'admin' : 'viewer';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (!name) return res.status(400).json({ error: 'Name is required.' });
+  if (role === 'admin' && req.user!.role !== 'admin') return res.status(403).json({ error: 'Only full administrators can create administrators.' });
   const weak = validatePasswordStrength(password);
   if (weak) return res.status(400).json({ error: weak });
+  const g = grantable(req.user!, req.body?.permissions ?? {});
+  if (g.error) return res.status(403).json({ error: g.error });
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) return res.status(409).json({ error: 'A user with this email already exists.' });
-  db.prepare('INSERT INTO users (email, name, role, password_hash, active, must_change_password, created_at) VALUES (?, ?, ?, ?, 1, 1, ?)').run(email, name, role, hashPassword(password), nowIso());
-  audit(req.user!.email, 'user.create', email, `role ${role}`);
+  db.prepare('INSERT INTO users (email, name, role, password_hash, active, must_change_password, created_at, permissions_json) VALUES (?, ?, ?, ?, 1, 1, ?, ?)').run(email, name, role, hashPassword(password), nowIso(), JSON.stringify(g.perms));
+  audit(req.user!.email, 'user.create', email, describePerms(role, g.perms!));
   res.status(201).json({ ok: true });
 }));
 
-admin.patch('/users/:id', h((req, res) => {
+admin.patch('/users/:id', requireCap('users'), h((req, res) => {
   const id = Number(req.params.id);
-  const u = db.prepare('SELECT id, email, role, active FROM users WHERE id = ?').get(id) as { id: number; email: string; role: string; active: number } | undefined;
+  const u = db.prepare(`SELECT ${USER_COLS} FROM users WHERE id = ?`).get(id) as UserRow | undefined;
   if (!u) return res.status(404).json({ error: 'User not found.' });
+  if (!canManage(req.user!, u)) return res.status(403).json({ error: 'Only full administrators can change administrators.' });
   const role = req.body?.role === 'admin' || req.body?.role === 'viewer' ? req.body.role : u.role;
+  if (role === 'admin' && u.role !== 'admin' && req.user!.role !== 'admin') return res.status(403).json({ error: 'Only full administrators can grant administrator rights.' });
   const active = typeof req.body?.active === 'boolean' ? (req.body.active ? 1 : 0) : u.active;
   const name = str(req.body?.name, 120);
-  if (id === req.user!.id && (role !== 'admin' || !active)) return res.status(400).json({ error: 'You cannot remove your own administrator access.' });
+  if (id === req.user!.id && (role !== u.role || !active || req.body?.permissions !== undefined)) return res.status(400).json({ error: 'You cannot change your own role, rights or status.' });
   const admins = (db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1 AND id != ?").get(id) as { n: number }).n;
   if (u.role === 'admin' && (role !== 'admin' || !active) && admins === 0) return res.status(400).json({ error: 'At least one active administrator is required.' });
-  db.prepare('UPDATE users SET role = ?, active = ?, name = COALESCE(NULLIF(?, \'\'), name) WHERE id = ?').run(role, active, name, id);
+  let pj = u.pj;
+  if (req.body?.permissions !== undefined) {
+    const g = grantable(req.user!, req.body.permissions);
+    if (g.error) return res.status(403).json({ error: g.error });
+    pj = JSON.stringify(g.perms);
+  }
+  db.prepare("UPDATE users SET role = ?, active = ?, name = COALESCE(NULLIF(?, ''), name), permissions_json = ? WHERE id = ?").run(role, active, name, pj, id);
   if (!active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
-  audit(req.user!.email, 'user.update', u.email, `role ${role}, ${active ? 'active' : 'disabled'}`);
+  audit(req.user!.email, 'user.update', u.email, `${active ? 'active' : 'disabled'}; ${describePerms(role, parsePermissions(pj))}`);
   res.json({ ok: true });
 }));
 
-admin.post('/users/:id/reset-password', h((req, res) => {
+admin.post('/users/:id/reset-password', requireCap('users'), h((req, res) => {
   const id = Number(req.params.id);
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const weak = validatePasswordStrength(password);
   if (weak) return res.status(400).json({ error: weak });
-  const u = db.prepare('SELECT email FROM users WHERE id = ?').get(id) as { email: string } | undefined;
+  const u = db.prepare('SELECT email, role FROM users WHERE id = ?').get(id) as { email: string; role: string } | undefined;
   if (!u) return res.status(404).json({ error: 'User not found.' });
+  if (!canManage(req.user!, u)) return res.status(403).json({ error: 'Only full administrators can reset an administrator’s password.' });
   db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(hashPassword(password), id);
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   audit(req.user!.email, 'user.reset-password', u.email);
   res.json({ ok: true });
 }));
 
-admin.get('/audit', (req, res) => {
+admin.get('/audit', requireCap('audit'), (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 200, 1000);
   const q = str(req.query.q, 100);
   const rows = q
@@ -272,8 +338,8 @@ admin.get('/audit', (req, res) => {
   res.json({ entries: rows });
 });
 
-admin.get('/settings', (_req, res) => res.json({ settings: getSettings() }));
-admin.put('/settings', h((req, res) => {
+admin.get('/settings', requireCap('config'), (_req, res) => res.json({ settings: getSettings() }));
+admin.put('/settings', requireCap('config'), h((req, res) => {
   const body = req.body?.settings ?? {};
   const stmt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
   for (const key of Object.keys(DEFAULT_SETTINGS)) {

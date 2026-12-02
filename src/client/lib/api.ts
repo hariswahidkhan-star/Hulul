@@ -32,6 +32,7 @@ export const api = {
 
 export interface ModuleData<T> {
   data: T;
+  access: 'summary' | 'detail' | 'export';
   meta: DatasetMeta;
   validation: { status: ValidationReport['status']; summary: ValidationReport['summary'] };
 }
@@ -46,7 +47,8 @@ export function fetchModuleData<T>(moduleId: string, datasetId?: number | null):
       if (!res.ok) await handle(res);
       const meta = JSON.parse(decodeURIComponent(res.headers.get('X-Dataset-Meta') ?? '%7B%7D')) as DatasetMeta;
       const validation = JSON.parse(decodeURIComponent(res.headers.get('X-Validation-Summary') ?? '%7B%7D'));
-      return { data: (await res.json()) as unknown, meta, validation };
+      const access = (res.headers.get('X-Access-Level') ?? 'export') as ModuleData<unknown>['access'];
+      return { data: (await res.json()) as unknown, meta, validation, access };
     });
     p.catch(() => cache.delete(key));
     cache.set(key, p);

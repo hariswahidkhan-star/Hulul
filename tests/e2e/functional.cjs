@@ -273,6 +273,28 @@ function sheetTotal(wb, sheet, header) {
   const unauth = await (await browser.newContext()).request.get(B + '/api/modules/ap-aging/data');
   ok('Unauthenticated data request rejected (401)', unauth.status() === 401);
 
+
+  // ---------------- Access control (API-level enforcement)
+  {
+    const actx = await browser.newContext(); const ar = actx.request;
+    await ar.post(B + '/api/auth/login', { data: { email: ADMIN, password: PASS } });
+    const email = `acl-${Date.now()}@test.local`;
+    const cr = await ar.post(B + '/api/admin/users', { data: { email, name: 'ACL Test', password: 'AclTest12345', role: 'viewer', permissions: { dashboards: { 'ap-aging': 'none', 'unbilled-revenue': 'summary', 'cash-flow': 'summary', 'ar-aging': 'export' }, defaultLevel: 'none', capabilities: ['audit'] } } });
+    ok('ACL: admin creates user with per-dashboard levels', cr.status() === 201);
+    const uctx = await browser.newContext(); const ur = uctx.request;
+    await ur.post(B + '/api/auth/login', { data: { email, password: 'AclTest12345' } });
+    const plat = await (await ur.get(B + '/api/platform')).json();
+    ok('ACL: only granted dashboards visible', JSON.stringify(plat.dashboards.map((d) => d.moduleId).sort()) === JSON.stringify(['ar-aging', 'cash-flow', 'unbilled-revenue']));
+    ok('ACL: no-access dashboard data refused (403)', (await ur.get(B + '/api/modules/ap-aging/data')).status() === 403);
+    const ub = await (await ur.get(B + '/api/modules/unbilled-revenue/data')).json();
+    ok('ACL: summary level strips ledger documents server-side', ub.rows.every((r) => !r.docNumber) && Math.abs(ub.rows.reduce((a, r) => a + r.amount, 0) + 53830275.77) < 0.01);
+    const cfd = await (await ur.get(B + '/api/modules/cash-flow/data')).json();
+    ok('ACL: summary level strips cash-flow transactions', cfd.transactions.length === 0 && cfd.vendorPayments === null);
+    ok('ACL: granted admin right works (audit 200)', (await ur.get(B + '/api/admin/audit')).status() === 200);
+    ok('ACL: ungranted admin rights refused (403)', (await Promise.all(['datasets', 'users', 'settings'].map((x) => ur.get(B + '/api/admin/' + x)))).every((r) => r.status() === 403));
+    ok('ACL: user cannot promote self', (await ur.patch(B + '/api/admin/users/1', { data: { role: 'admin' } })).status() === 403);
+    await actx.close(); await uctx.close();
+  }
   ok('No uncaught page errors', errors.length === 0, errors.join(' | '));
   console.log(results.join('\n'));
   console.log(`\n${results.filter((r) => r.startsWith('PASS')).length}/${results.length} passed`);
