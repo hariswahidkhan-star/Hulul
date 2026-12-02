@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  AlertTriangle, ArrowDownLeft, ClipboardList, Receipt, ArrowUpRight, Briefcase, Database, FileText, Wallet, FileClock, Gauge, LayoutDashboard, LayoutGrid, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, Users,
+  AlertTriangle, ArrowDownLeft, ClipboardList, Receipt, Sparkles, ArrowUpRight, Briefcase, Database, FileText, Wallet, FileClock, Gauge, LayoutDashboard, LayoutGrid, LogOut, Menu, Moon, Settings, ShieldCheck, Sun, Users,
 } from 'lucide-react';
 import { useSession } from '../lib/session';
 import { hasAnyCap, type Capability } from '@shared/access';
@@ -106,6 +106,11 @@ export function Shell() {
                   <FileClock size={17} /> Audit log
                 </NavLink>
               )}
+              {platform.ai?.owner && (
+                <NavLink to="/admin/ai">
+                  <Sparkles size={17} /> AI providers &amp; spend
+                </NavLink>
+              )}
               {can('config') && (
                 <NavLink to="/admin/settings">
                   <Settings size={17} /> Settings
@@ -164,7 +169,7 @@ function Crumbs() {
   let trail: string[] = ['Overview'];
   if (parts[0] === 'd') trail = ['Dashboards', platform?.dashboards.find((d) => d.moduleId === parts[1])?.title ?? parts[1]];
   if (parts[0] === 'admin') {
-    const names: Record<string, string> = { issues: 'Data issues', data: 'Data sources', dashboards: 'Dashboards', users: 'Users & access', audit: 'Audit log', settings: 'Settings' };
+    const names: Record<string, string> = { ai: 'AI providers & spend', issues: 'Data issues', data: 'Data sources', dashboards: 'Dashboards', users: 'Users & access', audit: 'Audit log', settings: 'Settings' };
     trail = ['Administration', parts[1] ? names[parts[1]] ?? parts[1] : 'Control centre'];
     if (parts[2]) trail.push(`Version detail`);
   }

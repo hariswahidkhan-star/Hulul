@@ -637,3 +637,14 @@ table.dt { width: 100%; border-collapse: separate; border-spacing: 0; font-size:
 .pay-ev-text { margin-top: 3px; padding: 6px 10px; background: var(--surface-2); border-radius: var(--radius-sm); white-space: pre-wrap; }
 .pay-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 @media (max-width: 640px) { .pay-form { grid-template-columns: 1fr; } .pay-summary dl { grid-template-columns: 100px 1fr; } }
+
+/* AI owner page */
+.ai-prov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.ai-key { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.ai-key code { font-size: 13px; }
+.ai-test { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.ai-test.ok { color: var(--good); }
+.ai-test.bad { color: var(--critical); }
+.ai-meter { height: 6px; border-radius: 999px; background: var(--surface-3); margin-top: 10px; overflow: hidden; }
+.ai-meter span { display: block; height: 100%; border-radius: 999px; }
+.ai-order { margin: 0; padding-left: 18px; font-size: 12.5px; }

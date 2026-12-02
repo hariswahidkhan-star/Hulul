@@ -8,9 +8,11 @@ import {
 } from '../auth';
 import { audit, db, DEFAULT_SETTINGS, getSettings, nowIso } from '../db';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { atLeast, CAPABILITIES, hasCap, LEVELS, levelFor, normalisePermissions, type AccessLevel, type Capability, type Permissions } from '../../shared/access';
+import { ADMIN_ONLY_GRANTS, atLeast, CAPABILITIES, hasCap, LEVELS, levelFor, normalisePermissions, type AccessLevel, type Capability, type Permissions } from '../../shared/access';
 import { redactForSummary } from '../redact';
 import { aiConfigured, chat, validateHistory } from '../assistant';
+import { checkSpend, recordUsage, SpendLimited } from '../ai/usage';
+import { aiAdmin, isAiOwner } from './aiAdmin';
 import { act, addFiles, canUsePayments, createRequest, editRequest, getFile, getRequest, listRequests, MAX_FILE_MB, MAX_FILES, PAY_CATEGORIES, PayError, paymentsWorkbook, removeFile, type PayAction } from '../payments';
 import { listNotifications, markRead, people, postTeams, validTeamsUrl } from '../notify';
 import { isAssignee, ISSUE_STATUSES, issuesFor, issuesWorkbook, listIssues, shareIssueToTeams, updateIssue, type IssueStatus } from '../issues';
@@ -81,21 +83,23 @@ api.post('/auth/password', requireAuth, h((req, res) => {
 }));
 
 // ------------------------------------------------------------------ AI assistant
-const aiHits = new Map<number, number[]>();
-const AI_LIMIT = Number(process.env.HULUL_AI_RATE_LIMIT ?? 60); // questions per user per hour
 
 api.post('/assistant/chat', requireAuth, h(async (req, res) => {
   const st = getSettings();
   if (st.aiEnabled === 'false') return res.status(403).json({ error: 'The AI assistant has been turned off by an administrator.' });
-  if (!aiConfigured()) return res.status(503).json({ error: 'The AI assistant is not configured yet. An administrator must set ANTHROPIC_API_KEY on the server.' });
+  if (!aiConfigured()) return res.status(503).json({ error: 'The AI assistant is not configured yet. The AI owner must add a chat provider key under Administration → AI providers.' });
   const history = validateHistory(req.body?.messages);
   if (typeof history === 'string') return res.status(400).json({ error: history });
   const voice = req.body?.voice === true && st.aiVoiceEnabled !== 'false';
-  const now = Date.now();
-  const hits = (aiHits.get(req.user!.id) ?? []).filter((t) => now - t < 3600_000);
-  if (hits.length >= AI_LIMIT) return res.status(429).json({ error: `You have reached the limit of ${AI_LIMIT} questions per hour. Please try again later.` });
-  hits.push(now);
-  aiHits.set(req.user!.id, hits);
+  try {
+    checkSpend(req.user!.id, 'chat', { countQuestion: true });
+  } catch (e) {
+    if (e instanceof SpendLimited) {
+      recordUsage({ feature: 'chat', provider: 'none', model: 'none', userId: req.user!.id, status: 'limited', error: e.scope });
+      return res.status(429).json({ error: e.message });
+    }
+    throw e;
+  }
   const question = history[history.length - 1].content;
   audit(req.user!.email, voice ? 'ai.voice' : 'ai.chat', typeof req.body?.page === 'string' ? str(req.body.page, 40) : undefined, question.slice(0, 300));
 
@@ -112,7 +116,8 @@ api.post('/assistant/chat', requireAuth, h(async (req, res) => {
     if (!ac.signal.aborted) {
       const status = (e as { status?: number }).status;
       console.error('[assistant] request failed', status ?? '', (e as Error).message);
-      send({ type: 'error', message: status === 401 ? 'The AI service rejected the server API key. An administrator must check ANTHROPIC_API_KEY.' : status === 429 ? 'The AI service is busy right now. Please try again in a moment.' : 'The AI service could not answer just now. Please try again.' });
+      if (e instanceof SpendLimited) send({ type: 'error', message: e.message });
+      else send({ type: 'error', message: status === 401 ? 'The AI service rejected the provider key. The AI owner must check it under Administration → AI providers.' : status === 429 ? 'The AI service is busy right now. Please try again in a moment.' : 'The AI service could not answer just now. Please try again.' });
     }
   }
   res.end();
@@ -195,7 +200,7 @@ api.get('/platform', requireAuth, (req, res) => {
       return { ...meta, ...d, dataset: ds, access };
     });
   const { teamsWebhookUrl, ...st } = getSettings();
-  res.json({ settings: { ...st, teamsConfigured: teamsWebhookUrl ? 'true' : 'false' }, dashboards: list, user: req.user, ai: { enabled: st.aiEnabled !== 'false', configured: aiConfigured(), voice: st.aiVoiceEnabled !== 'false' } });
+  res.json({ settings: { ...st, teamsConfigured: teamsWebhookUrl ? 'true' : 'false' }, dashboards: list, user: req.user, ai: { enabled: st.aiEnabled !== 'false', configured: aiConfigured(), voice: st.aiVoiceEnabled !== 'false', owner: isAiOwner(req.user!) } });
 });
 
 const summaryCache = new Map<number, Buffer>();
@@ -386,6 +391,8 @@ function grantable(actor: NonNullable<Request['user']>, raw: unknown): { perms?:
   const perms = normalisePermissions(raw);
   for (const k of Object.keys(perms.dashboards)) if (!MODULES.some((m) => m.id === k)) delete perms.dashboards[k as keyof Permissions['dashboards']];
   if (actor.role !== 'admin') {
+    const adminOnly = perms.capabilities.filter((c: Capability) => ADMIN_ONLY_GRANTS.includes(c));
+    if (adminOnly.length) return { error: 'Only a full administrator can grant the AI owner right.' };
     const missing = perms.capabilities.filter((c: Capability) => !hasCap(actor, c));
     if (missing.length) return { error: `You cannot grant rights you do not hold: ${missing.join(', ')}.` };
     // dashboards: cannot grant a higher level than the actor's own
@@ -498,4 +505,5 @@ admin.put('/settings', requireCap('config'), h((req, res) => {
   res.json({ settings: getSettings() });
 }));
 
+admin.use('/ai', aiAdmin);
 api.use('/admin', admin);

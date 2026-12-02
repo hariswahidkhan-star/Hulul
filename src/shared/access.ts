@@ -13,9 +13,11 @@
 import type { ModuleId } from './types';
 
 export type AccessLevel = 'none' | 'summary' | 'detail' | 'export';
-export type Capability = 'data' | 'users' | 'config' | 'audit' | 'pay_submit' | 'pay_review';
+export type Capability = 'data' | 'users' | 'config' | 'audit' | 'pay_submit' | 'pay_review' | 'ai_owner';
 /** Capabilities that open the Administration area. */
-export const ADMIN_CAPS: Capability[] = ['data', 'users', 'config', 'audit'];
+export const ADMIN_CAPS: Capability[] = ['data', 'users', 'config', 'audit', 'ai_owner'];
+/** Rights only a full administrator may grant. */
+export const ADMIN_ONLY_GRANTS: Capability[] = ['ai_owner'];
 
 export interface Permissions {
   dashboards: Partial<Record<ModuleId, AccessLevel>>;
@@ -38,6 +40,7 @@ export const CAPABILITIES: { value: Capability; label: string; description: stri
   { value: 'audit', label: 'Audit log', description: 'View the audit log.' },
   { value: 'pay_submit', label: 'Submit payment requests', description: 'Procurement: submit payment requests with supporting files and follow their status.' },
   { value: 'pay_review', label: 'Review & approve payments', description: 'Finance: see all payment requests, download files, approve, reject, return or mark as paid.' },
+  { value: 'ai_owner', label: 'AI owner', description: 'AI provider keys, routing, spend limits, monitoring and assistant instructions. Only a full administrator can grant it.' },
 ];
 
 export const levelRank = (l: AccessLevel) => LEVELS.findIndex((x) => x.value === l);

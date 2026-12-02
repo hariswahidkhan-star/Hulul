@@ -17,7 +17,7 @@ export type PlatformDashboard = ModuleMeta & DashboardConfig & { dataset: Datase
 export interface Platform {
   settings: Record<string, string>;
   dashboards: PlatformDashboard[];
-  ai?: { enabled: boolean; configured: boolean; voice: boolean };
+  ai?: { enabled: boolean; configured: boolean; voice: boolean; owner?: boolean };
 }
 
 interface SessionCtx {

@@ -68,9 +68,9 @@ export default function SettingsAdmin() {
       <Panel className="ai-settings" title="AI assistant" sub="Chat and voice assistant that answers from the published dashboards. It only sees the dashboards, and the level of detail, that each user has been granted.">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
           {platform?.ai && !platform.ai.configured && (
-            <Alert kind="warn">No AI service key is configured on the server. Add an Anthropic API key as the <code>ANTHROPIC_API_KEY</code> environment variable (on Render: service → Environment) and redeploy.</Alert>
+            <Alert kind="warn">No chat provider key is configured yet. The AI owner adds keys under <b>Administration → AI providers &amp; spend</b>.</Alert>
           )}
-          {platform?.ai?.configured && <Alert kind="good">AI service key detected on the server.</Alert>}
+          {platform?.ai?.configured && <Alert kind="good">A chat provider is configured. Keys, routing and spend limits are managed under AI providers &amp; spend.</Alert>}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Toggle label="Enable the AI assistant for all users" on={s.aiEnabled !== 'false'} onChange={(v) => setS({ ...s, aiEnabled: v ? 'true' : 'false' })} /><span>Enable the AI assistant for all users</span></div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Toggle label="Allow voice conversations and dictation" on={s.aiVoiceEnabled !== 'false'} onChange={(v) => setS({ ...s, aiVoiceEnabled: v ? 'true' : 'false' })} /><span>Allow voice conversations and dictation</span></div>
           <span className="muted" style={{ fontSize: 12 }}>Every question is recorded in the audit log (action ai.chat / ai.voice). Save settings to apply.</span>

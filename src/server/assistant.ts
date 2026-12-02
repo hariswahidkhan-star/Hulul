@@ -21,13 +21,33 @@ import { computeUnbilled, defaultUnbilledFilters, type UnbilledFilters } from '.
 import { db, getSettings } from './db';
 import { getData, getReport, publishedFor } from './datasets';
 import { redactForSummary } from './redact';
+import { getKey } from './ai/keys';
+import { candidates } from './ai/routing';
+import { checkSpend, providerFailed, recordUsage } from './ai/usage';
 import type { SessionUser } from './auth';
 
-export const AI_MODEL = process.env.HULUL_AI_MODEL || 'claude-opus-5-5';
-export const aiConfigured = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+/** Chat adapters implemented so far (phase 2): Anthropic. Other providers' chat arrives with the provider-neutral runner. */
+const CHAT_ADAPTERS = new Set(['anthropic']);
+export function chatRoute(): { model: string; key: string } | null {
+  for (const c of candidates('chat')) {
+    if (!CHAT_ADAPTERS.has(c.provider)) continue;
+    const k = getKey(c.provider);
+    if (k) return { model: c.model, key: k.key };
+  }
+  return null;
+}
+export const aiConfigured = () => !!chatRoute();
 
-let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic({ maxRetries: 2, timeout: 120_000 }));
+const clients = new Map<string, Anthropic>();
+function getClient(apiKey: string): Anthropic {
+  let c = clients.get(apiKey);
+  if (!c) {
+    if (clients.size > 4) clients.clear();
+    c = new Anthropic({ apiKey, maxRetries: 2, timeout: 120_000 });
+    clients.set(apiKey, c);
+  }
+  return c;
+}
 
 // ------------------------------------------------------------------ data access
 
@@ -368,11 +388,15 @@ export async function* chat(user: SessionUser, history: ChatTurn[], opts: { voic
   ];
   const messages: Anthropic.Beta.BetaMessageParam[] = history.map((t) => ({ role: t.role, content: t.content }));
   let retries = 0;
+  const route = chatRoute();
+  if (!route) throw Object.assign(new Error('No chat provider is configured.'), { status: 503 });
 
   for (let round = 0; round < 8; round++) {
-    const stream = getClient().beta.messages.stream(
+    checkSpend(user.id, 'chat'); // before every model call
+    const t0 = Date.now();
+    const stream = getClient(route.key).beta.messages.stream(
       {
-        model: AI_MODEL,
+        model: route.model,
         max_tokens: opts.voice ? 4000 : 16000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
@@ -398,11 +422,21 @@ export async function* chat(user: SessionUser, history: ChatTurn[], opts: { voic
     }
     await done;
     if (failure) {
+      const msg = (failure as Error).message ?? String(failure);
+      recordUsage({ feature: 'chat', provider: 'anthropic', model: route.model, userId: user.id, latencyMs: Date.now() - t0, status: 'error', error: opts.signal.aborted ? 'aborted by user' : msg });
       if (opts.signal.aborted) return;
-      if (failure instanceof Anthropic.APIError || retries++ >= 2) throw failure;
+      if (failure instanceof Anthropic.APIError) {
+        if (failure.status !== 400 && failure.status !== 404) providerFailed('anthropic', msg);
+        throw failure;
+      }
+      if (retries++ >= 2) throw failure;
       continue; // unparseable tool input or dropped connection: re-issue the turn
     }
     const m = message as unknown as Anthropic.Beta.BetaMessage;
+    recordUsage({
+      feature: 'chat', provider: 'anthropic', model: route.model, userId: user.id, latencyMs: Date.now() - t0, status: 'ok',
+      inputTokens: (m.usage.input_tokens ?? 0) + (m.usage.cache_creation_input_tokens ?? 0), outputTokens: m.usage.output_tokens ?? 0, cachedTokens: m.usage.cache_read_input_tokens ?? 0,
+    });
     if (m.stop_reason === 'refusal') { yield { type: 'text', text: '\n\nI can’t help with that request.' }; break; }
     if (m.stop_reason === 'pause_turn') { messages.push({ role: 'assistant', content: m.content }); continue; }
     const uses = m.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
@@ -420,5 +454,5 @@ export async function* chat(user: SessionUser, history: ChatTurn[], opts: { voic
     messages.push({ role: 'user', content: results });
     retries = 0;
   }
-  yield { type: 'done', model: AI_MODEL };
+  yield { type: 'done', model: route.model };
 }

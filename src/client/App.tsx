@@ -24,6 +24,7 @@ const AuditLog = lazy(() => import('./pages/admin/Audit'));
 const SettingsAdmin = lazy(() => import('./pages/admin/Settings'));
 const IssuesAdmin = lazy(() => import('./pages/admin/Issues'));
 const Payments = lazy(() => import('./pages/Payments'));
+const AiAdmin = lazy(() => import('./pages/admin/AiAdmin'));
 
 /**
  * Dashboard registry for the client. Adding a module = one line here plus the page component.
@@ -83,6 +84,7 @@ export function App() {
             <Route path="admin/dashboards" element={<RequireAuth cap="config">{page(<DashboardsAdmin />)}</RequireAuth>} />
             <Route path="admin/users" element={<RequireAuth cap="users">{page(<UsersAdmin />)}</RequireAuth>} />
             <Route path="admin/audit" element={<RequireAuth cap="audit">{page(<AuditLog />)}</RequireAuth>} />
+            <Route path="admin/ai" element={<RequireAuth cap="any">{page(<AiAdmin />)}</RequireAuth>} />
             <Route path="admin/settings" element={<RequireAuth cap="config">{page(<SettingsAdmin />)}</RequireAuth>} />
             <Route path="*" element={<div className="panel"><Empty title="Page not found">The page you requested does not exist.</Empty></div>} />
           </Route>
