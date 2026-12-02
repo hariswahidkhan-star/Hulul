@@ -30,4 +30,6 @@ services:
       - key: HULUL_ADMIN_EMAIL
         value: admin@hulul.local
       - key: HULUL_ADMIN_PASSWORD
-        generateValue: true  # random value; view it in the service's Environment page
+        sync: false          # secret: supplied when the Blueprint is approved, never stored in Git
+      - key: HULUL_ADMIN_MUST_CHANGE
+        value: "true"        # the initial password must be changed at first sign-in

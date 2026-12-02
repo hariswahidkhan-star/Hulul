@@ -132,7 +132,7 @@ export function bootstrapAdmin(): { email: string; password: string; generated: 
   const envPw = process.env.HULUL_ADMIN_PASSWORD;
   const password = envPw ?? `Hulul-${randomBytes(6).toString('base64url')}9`;
   db.prepare('INSERT INTO users (email, name, role, password_hash, active, must_change_password, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)').run(
-    email, 'Platform Administrator', 'admin', hashPassword(password), envPw ? 0 : 1, nowIso(),
+    email, 'Platform Administrator', 'admin', hashPassword(password), !envPw || process.env.HULUL_ADMIN_MUST_CHANGE === 'true' ? 1 : 0, nowIso(),
   );
   audit(null, 'user.bootstrap', email, 'Initial administrator created');
   return { email, password, generated: !envPw };
