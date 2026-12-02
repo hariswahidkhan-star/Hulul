@@ -1,0 +1,33 @@
+# Render Blueprint — Hulul Financial Intelligence Platform
+# One Node web service with a persistent disk for the SQLite database
+# (users, settings, audit log, every uploaded workbook version).
+# Docs: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: hulul-financial-intelligence
+    runtime: node
+    plan: starter            # persistent disks require a paid instance type
+    region: frankfurt
+    branch: claude/loving-fermat-t6op95
+    autoDeploy: true
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    disk:
+      name: hulul-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22.13.0       # node:sqlite needs Node 22.13+
+      - key: HULUL_DATA_DIR
+        value: /var/data
+      - key: TRUST_PROXY
+        value: "true"        # Render terminates TLS at its proxy
+      - key: COOKIE_SECURE
+        value: "true"
+      # First administrator (used only while the user table is empty).
+      - key: HULUL_ADMIN_EMAIL
+        value: admin@hulul.local
+      - key: HULUL_ADMIN_PASSWORD
+        generateValue: true  # random value; view it in the service's Environment page
