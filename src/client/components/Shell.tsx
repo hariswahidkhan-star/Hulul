@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useSession } from '../lib/session';
 import { useTheme } from '../lib/theme';
+import { Assistant } from '../assistant/Assistant';
 
 export const ICONS: Record<string, (p: { size?: number }) => ReactNode> = {
   ArrowUpRight: (p) => <ArrowUpRight {...p} />,
@@ -127,6 +128,7 @@ export function Shell() {
           <Outlet />
         </main>
       </div>
+      <Assistant />
     </div>
   );
 }

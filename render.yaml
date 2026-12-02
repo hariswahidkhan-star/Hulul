@@ -33,3 +33,6 @@ services:
         sync: false          # secret: supplied when the Blueprint is approved, never stored in Git
       - key: HULUL_ADMIN_MUST_CHANGE
         value: "true"        # the initial password must be changed at first sign-in
+      # AI assistant: Anthropic API key (secret — set in the Render dashboard, never in Git).
+      - key: ANTHROPIC_API_KEY
+        sync: false

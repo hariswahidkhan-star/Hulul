@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useSession } from '../../lib/session';
-import { Loader, Panel, toast } from '../../components/ui';
+import { Alert, Loader, Panel, toast, Toggle } from '../../components/ui';
 
 const FIELDS: { key: string; label: string; help: string; type?: string }[] = [
   { key: 'companyName', label: 'Company name', help: 'Shown in navigation and on every exported workbook.' },
@@ -13,7 +13,7 @@ const FIELDS: { key: string; label: string; help: string; type?: string }[] = [
 
 export default function SettingsAdmin() {
   const [s, setS] = useState<Record<string, string> | null>(null);
-  const { refresh } = useSession();
+  const { refresh, platform } = useSession();
   useEffect(() => void api.get<{ settings: Record<string, string> }>('/api/admin/settings').then((r) => setS(r.settings)), []);
   if (!s) return <Loader />;
   const save = async () => {
@@ -45,6 +45,17 @@ export default function SettingsAdmin() {
               <span className="muted" style={{ fontSize: 12 }}>{f.help}</span>
             </label>
           ))}
+        </div>
+      </Panel>
+      <Panel className="ai-settings" title="AI assistant" sub="Chat and voice assistant that answers from the published dashboards. It only sees the dashboards, and the level of detail, that each user has been granted.">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
+          {platform?.ai && !platform.ai.configured && (
+            <Alert kind="warn">No AI service key is configured on the server. Add an Anthropic API key as the <code>ANTHROPIC_API_KEY</code> environment variable (on Render: service → Environment) and redeploy.</Alert>
+          )}
+          {platform?.ai?.configured && <Alert kind="good">AI service key detected on the server.</Alert>}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Toggle label="Enable the AI assistant for all users" on={s.aiEnabled !== 'false'} onChange={(v) => setS({ ...s, aiEnabled: v ? 'true' : 'false' })} /><span>Enable the AI assistant for all users</span></div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}><Toggle label="Allow voice conversations and dictation" on={s.aiVoiceEnabled !== 'false'} onChange={(v) => setS({ ...s, aiVoiceEnabled: v ? 'true' : 'false' })} /><span>Allow voice conversations and dictation</span></div>
+          <span className="muted" style={{ fontSize: 12 }}>Every question is recorded in the audit log (action ai.chat / ai.voice). Save settings to apply.</span>
         </div>
       </Panel>
     </>

@@ -105,6 +105,8 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   platformName: 'Financial Intelligence',
   reportingCurrency: 'SAR',
   sessionHours: '12',
+  aiEnabled: 'true',
+  aiVoiceEnabled: 'true',
 };
 const insertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
 for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) insertSetting.run(k, v);

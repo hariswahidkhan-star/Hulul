@@ -10,6 +10,7 @@ import { audit, db, DEFAULT_SETTINGS, getSettings, nowIso } from '../db';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { atLeast, CAPABILITIES, hasCap, LEVELS, levelFor, normalisePermissions, type AccessLevel, type Capability, type Permissions } from '../../shared/access';
 import { redactForSummary } from '../redact';
+import { aiConfigured, chat, validateHistory } from '../assistant';
 import { getDataGz, getMeta, getReport, getSource, ingest, listDatasets, publish, publishedCrossChecks, publishedFor, remove, unpublish, UploadError } from '../datasets';
 
 export const api = Router();
@@ -76,6 +77,44 @@ api.post('/auth/password', requireAuth, h((req, res) => {
   res.json({ ok: true });
 }));
 
+// ------------------------------------------------------------------ AI assistant
+const aiHits = new Map<number, number[]>();
+const AI_LIMIT = Number(process.env.HULUL_AI_RATE_LIMIT ?? 60); // questions per user per hour
+
+api.post('/assistant/chat', requireAuth, h(async (req, res) => {
+  const st = getSettings();
+  if (st.aiEnabled === 'false') return res.status(403).json({ error: 'The AI assistant has been turned off by an administrator.' });
+  if (!aiConfigured()) return res.status(503).json({ error: 'The AI assistant is not configured yet. An administrator must set ANTHROPIC_API_KEY on the server.' });
+  const history = validateHistory(req.body?.messages);
+  if (typeof history === 'string') return res.status(400).json({ error: history });
+  const voice = req.body?.voice === true && st.aiVoiceEnabled !== 'false';
+  const now = Date.now();
+  const hits = (aiHits.get(req.user!.id) ?? []).filter((t) => now - t < 3600_000);
+  if (hits.length >= AI_LIMIT) return res.status(429).json({ error: `You have reached the limit of ${AI_LIMIT} questions per hour. Please try again later.` });
+  hits.push(now);
+  aiHits.set(req.user!.id, hits);
+  const question = history[history.length - 1].content;
+  audit(req.user!.email, voice ? 'ai.voice' : 'ai.chat', typeof req.body?.page === 'string' ? str(req.body.page, 40) : undefined, question.slice(0, 300));
+
+  const ac = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  const send = (e: object) => res.write(JSON.stringify(e) + '\n');
+  try {
+    for await (const ev of chat(req.user!, history, { voice, page: typeof req.body?.page === 'string' ? req.body.page : null, signal: ac.signal })) send(ev);
+  } catch (e) {
+    if (!ac.signal.aborted) {
+      const status = (e as { status?: number }).status;
+      console.error('[assistant] request failed', status ?? '', (e as Error).message);
+      send({ type: 'error', message: status === 401 ? 'The AI service rejected the server API key. An administrator must check ANTHROPIC_API_KEY.' : status === 429 ? 'The AI service is busy right now. Please try again in a moment.' : 'The AI service could not answer just now. Please try again.' });
+    }
+  }
+  res.end();
+}));
+
 // ------------------------------------------------------------------ platform (signed-in users)
 api.get('/platform', requireAuth, (req, res) => {
   const canConfig = hasCap(req.user!, 'config') || hasCap(req.user!, 'data');
@@ -87,7 +126,8 @@ api.get('/platform', requireAuth, (req, res) => {
       const ds = publishedFor(d.moduleId);
       return { ...meta, ...d, dataset: ds, access };
     });
-  res.json({ settings: getSettings(), dashboards: list, user: req.user });
+  const st = getSettings();
+  res.json({ settings: st, dashboards: list, user: req.user, ai: { enabled: st.aiEnabled !== 'false', configured: aiConfigured(), voice: st.aiVoiceEnabled !== 'false' } });
 });
 
 const summaryCache = new Map<number, Buffer>();
@@ -346,6 +386,7 @@ admin.put('/settings', requireCap('config'), h((req, res) => {
     if (body[key] == null) continue;
     let v = str(body[key], 120);
     if (key === 'sessionHours') v = String(Math.min(Math.max(Number(v) || 12, 1), 168));
+    if (key === 'aiEnabled' || key === 'aiVoiceEnabled') v = v === 'false' ? 'false' : 'true';
     if (!v) return res.status(400).json({ error: `${key} cannot be empty.` });
     stmt.run(key, v);
   }
