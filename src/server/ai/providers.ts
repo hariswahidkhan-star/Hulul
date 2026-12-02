@@ -61,11 +61,13 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: 'openai',
     label: 'OpenAI',
-    features: ['chat', 'explain', 'stt', 'tts', 'realtime', 'embeddings'],
+    // No 'tts': every /v1/audio/speech model shuts down on 2027-01-06 (https://developers.openai.com/api/reference/resources/audio).
+    features: ['chat', 'explain', 'stt', 'realtime', 'embeddings'],
     keyPattern: GENERIC_KEY,
     keyHint: 'the secret key from the OpenAI dashboard',
     envVar: 'OPENAI_API_KEY',
-    defaultModels: {},
+    // https://developers.openai.com/api/docs/models ; transcription: gpt-transcribe ; embeddings: text-embedding-3-small
+    defaultModels: { chat: 'gpt-6.2-sol', explain: 'gpt-6.2-astra', stt: 'gpt-transcribe', embeddings: 'text-embedding-3-small' },
     docs: 'https://developers.openai.com/api/reference/overview',
     keysPage: 'https://platform.openai.com/api-keys',
     // GET /v1/models, Bearer — https://developers.openai.com/api/reference/resources/models/methods/list
@@ -75,11 +77,12 @@ export const PROVIDERS: ProviderDef[] = [
   {
     id: 'gemini',
     label: 'Google Gemini',
-    features: ['chat', 'explain', 'stt', 'tts', 'realtime', 'embeddings'],
+    features: ['chat', 'explain', 'tts', 'realtime', 'embeddings'],
     keyPattern: GENERIC_KEY,
     keyHint: 'the API key from Google AI Studio',
     envVar: 'GEMINI_API_KEY',
-    defaultModels: {},
+    // https://aistudio.google.com/docs/openai (chat), /docs/embeddings, /docs/speech-generation
+    defaultModels: { chat: 'gemini-4-hydrogen', explain: 'gemini-4-hydrogen', embeddings: 'gemini-embedding-2', tts: 'gemini-3.8-flash-tts' },
     docs: 'https://aistudio.google.com/docs/api-key',
     keysPage: 'https://aistudio.google.com/apikey',
     // `x-goog-api-key` header — https://aistudio.google.com/docs/api-key ; GET /v1beta/models — https://aistudio.google.com/api-reference/models
@@ -94,7 +97,7 @@ export const PROVIDERS: ProviderDef[] = [
     keyHint: 'the API key from the xAI console',
     envVar: 'XAI_API_KEY',
     // Voice model names from https://docs.grok.com/developers/rest-api-reference/inference/voice.md
-    defaultModels: { realtime: 'grok-voice-latest' },
+    defaultModels: { chat: 'grok-4.7', explain: 'grok-4.7', realtime: 'grok-voice-latest' }, // https://docs.grok.com/developers/models.md
     docs: 'https://docs.grok.com/docs/api-reference',
     keysPage: 'https://console.x.ai',
     // GET /v1/api-key reports blocked/disabled keys — https://docs.grok.com/developers/rest-api-reference/inference/other.md
@@ -127,7 +130,8 @@ export const PROVIDERS: ProviderDef[] = [
     keyPattern: GENERIC_KEY,
     keyHint: 'the API key from your ElevenLabs profile',
     envVar: 'ELEVENLABS_API_KEY',
-    defaultModels: {},
+    // https://elevenlabs.io/docs/overview/models
+    defaultModels: { stt: 'scribe_v3', tts: 'eleven_flash_v2_5' },
     docs: 'https://elevenlabs.io/docs/api-reference/authentication',
     keysPage: 'https://elevenlabs.io/app/settings/api-keys',
     // `xi-api-key` — https://elevenlabs.io/docs/api-reference/authentication ; GET /v1/user — https://elevenlabs.io/docs/api-reference/user/get
@@ -141,7 +145,8 @@ export const PROVIDERS: ProviderDef[] = [
     keyPattern: GENERIC_KEY,
     keyHint: 'the API key from the Deepgram console',
     envVar: 'DEEPGRAM_API_KEY',
-    defaultModels: {},
+    // https://developers.deepgram.com/docs/tts-models (voice = model, English default; other languages have their own voices)
+    defaultModels: { stt: 'nova-3', tts: 'aura-2-thalia-en' },
     docs: 'https://developers.deepgram.com/reference/authentication',
     keysPage: 'https://console.deepgram.com',
     // `Authorization: Token <key>` — https://developers.deepgram.com/reference/authentication
@@ -156,7 +161,8 @@ export const PROVIDERS: ProviderDef[] = [
     keyPattern: /^[A-Za-z0-9+/=]{20,512}$/,
     keyHint: 'the Base64 key copied from the Inworld portal',
     envVar: 'INWORLD_API_KEY',
-    defaultModels: {},
+    // https://docs.inworld.ai/tts/tts-models.md
+    defaultModels: { tts: 'inworld-tts-2' },
     docs: 'https://docs.inworld.ai/portal/api-key-auth.md',
     keysPage: 'https://platform.inworld.ai',
     // GET /tts/v1/voices with `Authorization: Basic <key>` — https://docs.inworld.ai/api-reference/ttsAPI/texttospeech/list-voices.md

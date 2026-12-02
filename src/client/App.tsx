@@ -25,6 +25,7 @@ const SettingsAdmin = lazy(() => import('./pages/admin/Settings'));
 const IssuesAdmin = lazy(() => import('./pages/admin/Issues'));
 const Payments = lazy(() => import('./pages/Payments'));
 const AiAdmin = lazy(() => import('./pages/admin/AiAdmin'));
+const Privacy = lazy(() => import('./pages/Privacy'));
 
 /**
  * Dashboard registry for the client. Adding a module = one line here plus the page component.
@@ -71,6 +72,7 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/privacy" element={page(<div className="privacy-wrap"><Privacy /></div>)} />
           <Route element={<RequireAuth><Shell /></RequireAuth>}>
             <Route index element={page(<Home />)} />
             <Route path="d/:id" element={page(<DashboardRoute />)} />

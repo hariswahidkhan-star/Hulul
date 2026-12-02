@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, KeyRound, Plug, Power, Refre
 import { api } from '../../lib/api';
 import { Alert, Loader, Modal, Panel, Toggle, toast } from '../../components/ui';
 import { fmtWhen } from './DataSources';
+import { AssistantSettings, Instructions, KnowledgeBase, Monitoring, VoiceSettings } from './AiAdminMore';
 
 type Feature = 'chat' | 'explain' | 'stt' | 'tts' | 'realtime' | 'embeddings';
 interface KeyInfo { readable?: boolean; label: string | null; last4: string; baseUrl: string | null; updatedBy: string; updatedAt: string; lastTestAt: string | null; lastTestOk: boolean | null; lastTestMessage: string | null }
@@ -19,13 +20,17 @@ interface Overview {
   usageToday: { provider: string; feature: string; calls: number; input: number; output: number; cached: number; audio: number; cost: number; errors: number; unpriced: number }[];
   prices: Price[];
   alerts: { id: number; key: string; level: string; message: string; openedAt: string; count: number }[];
+  config: Record<string, string>;
+  voiceSettings: Record<string, string>;
 }
 
+type Tab = 'providers' | 'routing' | 'spend' | 'assistant' | 'instructions' | 'knowledge' | 'voice' | 'monitoring';
+const TABS: [Tab, string][] = [['providers', 'Providers & keys'], ['routing', 'Routing & models'], ['spend', 'Limits, prices & usage'], ['monitoring', 'Monitoring'], ['assistant', 'Assistant settings'], ['instructions', 'Instructions'], ['knowledge', 'Knowledge base'], ['voice', 'Voices']];
 const usd = (n: number | null | undefined) => `USD ${(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function AiAdmin() {
   const [o, setO] = useState<Overview | null>(null);
-  const [tab, setTab] = useState<'providers' | 'routing' | 'spend'>('providers');
+  const [tab, setTab] = useState<Tab>('providers');
   const [keyFor, setKeyFor] = useState<ProviderView | null>(null);
   useEffect(() => void api.get<Overview>('/api/admin/ai').then(setO).catch((e) => toast((e as Error).message, true)), []);
   if (!o) return <Loader />;
@@ -77,7 +82,7 @@ export default function AiAdmin() {
       </div>
 
       <div className="pay-tabs" role="tablist" style={{ marginBottom: 12 }}>
-        {(['providers', 'routing', 'spend'] as const).map((t) => <button key={t} role="tab" aria-selected={tab === t} className={`pay-tab ${tab === t ? 'on' : ''}`} onClick={() => setTab(t)}>{t === 'providers' ? 'Providers & keys' : t === 'routing' ? 'Routing & models' : 'Limits, prices & usage'}</button>)}
+        {TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={`pay-tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{label}</button>)}
       </div>
 
       {tab === 'providers' && (
@@ -120,11 +125,16 @@ export default function AiAdmin() {
               </tbody>
             </table>
           </div>
-          <div className="quiet" style={{ fontSize: 12, padding: '10px 14px' }}>In this phase the chat runs on Anthropic; other providers’ chat, voice and search adapters arrive in phases 4–7 and become selectable here without code changes.</div>
+          <div className="quiet" style={{ fontSize: 12, padding: '10px 14px' }}>Chat: Anthropic, OpenAI, xAI, Gemini, OpenAI-compatible. Dictation: OpenAI, ElevenLabs, Deepgram. Read-aloud: ElevenLabs, Inworld, Gemini, Deepgram (OpenAI’s speech models shut down on 2027-01-06). Live calls: OpenAI, xAI, Gemini, ElevenLabs, Deepgram, Inworld. Document search: OpenAI, Gemini, OpenAI-compatible. Without a provider, dictation and read-aloud use the browser.</div>
         </Panel>
       )}
 
       {tab === 'spend' && <Spend o={o} send={send} />}
+      {tab === 'assistant' && <AssistantSettings config={o.config} send={send} />}
+      {tab === 'instructions' && <Instructions />}
+      {tab === 'knowledge' && <KnowledgeBase />}
+      {tab === 'voice' && <VoiceSettings values={o.voiceSettings} send={send} />}
+      {tab === 'monitoring' && <Monitoring />}
 
       {keyFor && <KeyModal p={keyFor} onClose={() => setKeyFor(null)} onSave={async (b) => { if (await send('PUT', `/api/admin/ai/keys/${keyFor.id}`, b)) setKeyFor(null); }} />}
     </>

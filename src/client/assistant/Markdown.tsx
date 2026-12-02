@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 
 /** Small, safe markdown renderer for assistant replies (no HTML injection). */
 export function Markdown({ text }: { text: string }) {
@@ -51,14 +52,20 @@ export function Markdown({ text }: { text: string }) {
 
 function inline(s: string): ReactNode[] {
   const parts: ReactNode[] = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*)/g;
+  const re = /(\[[^\]]{1,200}\]\([^)\s]{1,500}\)|\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let k = 0;
   while ((m = re.exec(s))) {
     if (m.index > last) parts.push(s.slice(last, m.index));
     const t = m[0];
-    if (t.startsWith('**')) parts.push(<strong key={k++}>{t.slice(2, -2)}</strong>);
+    if (t.startsWith('[')) {
+      const lm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(t)!;
+      const href = lm[2].trim();
+      if (/^\/(?!\/)[\w\-./?=&%#]*$/.test(href)) parts.push(<Link key={k++} to={href}>{lm[1]}</Link>);
+      else if (/^https?:\/\//i.test(href)) parts.push(<a key={k++} href={href} target="_blank" rel="noopener noreferrer">{lm[1]}</a>);
+      else parts.push(lm[1]); // javascript:, data: and anything else never become links
+    } else if (t.startsWith('**')) parts.push(<strong key={k++}>{t.slice(2, -2)}</strong>);
     else if (t.startsWith('`')) parts.push(<code key={k++}>{t.slice(1, -1)}</code>);
     else parts.push(<em key={k++}>{t.slice(1, -1)}</em>);
     last = m.index + t.length;

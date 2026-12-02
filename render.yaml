@@ -6,7 +6,7 @@ services:
   - type: web
     name: hulul-financial-intelligence
     runtime: node
-    plan: starter            # persistent disks require a paid instance type
+    plan: standard           # decision D8: 2 GB RAM for document extraction, knowledge base and voice (was starter)
     region: frankfurt
     branch: claude/loving-fermat-t6op95
     autoDeploy: true
@@ -16,10 +16,12 @@ services:
     disk:
       name: hulul-data
       mountPath: /var/data
-      sizeGB: 1
+      sizeGB: 5   # decision D8 (was 1 GB): payment files, knowledge base, AI files
     envVars:
       - key: NODE_VERSION
         value: 22.13.0       # node:sqlite needs Node 22.13+
+      - key: NODE_HEAP_MB
+        value: "1400"       # Standard instance (2 GB RAM)
       - key: HULUL_DATA_DIR
         value: /var/data
       - key: TRUST_PROXY

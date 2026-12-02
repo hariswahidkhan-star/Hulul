@@ -146,7 +146,7 @@ describe('routing and fallback', () => {
     m.routing.setRouting('chat', 'auto', null, null, 'a@x');
   });
   it('reports clearly when no provider can serve a feature', async () => {
-    await expect(m.routing.withRouting('stt', { userId: 2 }, async () => ({ value: 1 }))).rejects.toThrow(/No AI provider is configured for dictation/);
+    await expect(m.routing.withRouting('tts', { userId: 2 }, async () => ({ value: 1 }))).rejects.toThrow(/No AI provider is configured for read-aloud/);
   });
   it('refuses a provider that does not support the feature', () => {
     expect(() => m.routing.setRouting('stt', 'anthropic', null, null, 'a@x')).toThrow(/does not support/);

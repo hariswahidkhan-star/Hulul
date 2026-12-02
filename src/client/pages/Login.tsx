@@ -64,6 +64,7 @@ export default function Login() {
             <Lock size={15} /> {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        <a className="login-privacy" href="/privacy">Privacy notice — AI assistant</a>
       </div>
     </div>
   );

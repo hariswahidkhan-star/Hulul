@@ -153,6 +153,13 @@ and start review, return for information, reject, approve and mark as paid (paym
 Every step is on the request's timeline, the other party is notified, and the register exports to Excel.
 Files are stored under `$HULUL_DATA_DIR/payment-files` (on Render, the persistent disk).
 
+## AI assistant (Hulul AI)
+
+Chat and two-way voice assistant over the data each person may see, with provider keys, routing, spend limits,
+monitoring, knowledge base and owner instructions managed by the AI owner. See
+[`docs/ai-operations.md`](docs/ai-operations.md) (operator guide) and [`docs/ai-assistant-plan.md`](docs/ai-assistant-plan.md)
+(design, decisions, phase reports).
+
 ## Dashboards: shared capabilities
 
 - **Filters.** All filters work together and recalculate KPIs, charts and tables. Active filters are shown as removable chips, and Reset restores the defaults.

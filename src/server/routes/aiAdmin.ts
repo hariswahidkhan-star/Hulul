@@ -11,6 +11,11 @@ import { candidates, FEATURES, getRouting, modelFor, setModel, setRouting } from
 import { keyFingerprint, secretsAvailable } from '../ai/secrets';
 import { reportingDay } from '../ai/store';
 import { aiOwnerIds, clearAlert, limits, openAlerts, spendToday } from '../ai/usage';
+import multer from 'multer';
+import { AI_BOOLEAN_KEYS, AI_DEFAULTS, aiConfig, type AiConfigKey } from '../ai/config';
+import { currentInstructions, INSTR_SURFACES, instructionHistory, restoreInstructions, saveInstructions, type InstrSurface } from '../ai/instructions';
+import { addKbDoc, KbError, listKbDocs, reindexKbDoc, removeKbDoc } from '../ai/knowledge';
+import { activeCalls } from '../ai/voice';
 
 export const aiAdmin = Router();
 
@@ -55,6 +60,24 @@ function overview() {
     prices: db.prepare('SELECT provider, model, input_per_mtok AS inputPerMtok, output_per_mtok AS outputPerMtok, cached_per_mtok AS cachedPerMtok, audio_per_minute AS audioPerMinute, per_million_chars AS perMillionChars, source, updated_by AS updatedBy, updated_at AS updatedAt FROM ai_prices ORDER BY provider, model').all(),
     alerts: openAlerts(),
     settings: { aiEnabled: getSettings().aiEnabled !== 'false' },
+    config: aiConfig(),
+    voiceSettings: Object.fromEntries(Object.entries(getSettings()).filter(([k]) => k.startsWith('aiVoice_'))),
+  };
+}
+
+/** Monitoring: spend by day / provider / feature / model, top users, errors, latency, live calls. */
+function monitoring() {
+  const day = reportingDay();
+  const since30 = new Date(Date.now() - 30 * 86400_000).toISOString().slice(0, 10);
+  return {
+    byDay: db.prepare(`SELECT day, ROUND(SUM(COALESCE(cost_usd,0)),4) AS cost, COUNT(*) AS calls, SUM(status='error') AS errors FROM ai_usage WHERE day >= ? GROUP BY day ORDER BY day`).all(since30),
+    byProvider: db.prepare(`SELECT provider, ROUND(SUM(COALESCE(cost_usd,0)),4) AS cost, COUNT(*) AS calls FROM ai_usage WHERE substr(day,1,7) = ? GROUP BY provider ORDER BY cost DESC`).all(day.slice(0, 7)),
+    byFeature: db.prepare(`SELECT feature, ROUND(SUM(COALESCE(cost_usd,0)),4) AS cost, COUNT(*) AS calls, ROUND(SUM(audio_seconds)/60,1) AS minutes FROM ai_usage WHERE substr(day,1,7) = ? GROUP BY feature ORDER BY cost DESC`).all(day.slice(0, 7)),
+    byModel: db.prepare(`SELECT provider, model, ROUND(SUM(COALESCE(cost_usd,0)),4) AS cost, COUNT(*) AS calls, SUM(input_tokens) AS input, SUM(output_tokens) AS output FROM ai_usage WHERE substr(day,1,7) = ? GROUP BY provider, model ORDER BY cost DESC`).all(day.slice(0, 7)),
+    topUsers: db.prepare(`SELECT u.name, u.email, ROUND(SUM(COALESCE(a.cost_usd,0)),4) AS cost, COUNT(*) AS calls FROM ai_usage a JOIN users u ON u.id = a.user_id WHERE substr(a.day,1,7) = ? GROUP BY a.user_id ORDER BY cost DESC LIMIT 10`).all(day.slice(0, 7)),
+    errors: db.prepare(`SELECT at, provider, model, feature, error FROM ai_usage WHERE status = 'error' ORDER BY id DESC LIMIT 25`).all(),
+    latency: db.prepare(`SELECT provider, feature, ROUND(AVG(latency_ms)) AS avgMs, MAX(latency_ms) AS maxMs, COUNT(*) AS calls FROM ai_usage WHERE day = ? AND latency_ms IS NOT NULL AND status != 'error' GROUP BY provider, feature`).all(day),
+    liveCalls: activeCalls(),
   };
 }
 
@@ -152,4 +175,83 @@ aiAdmin.post('/alerts/:id/clear', (req, res) => {
   db.prepare("UPDATE ai_alerts SET cleared_at = datetime('now') WHERE id = ?").run(Number(req.params.id));
   audit(req.user!.email, 'ai.alert-cleared', req.params.id);
   res.json(overview());
+});
+
+// ------------------------------------------------------------------ switches, instructions, knowledge base, voice, monitoring
+
+aiAdmin.get('/monitoring', (_req, res) => res.json(monitoring()));
+
+aiAdmin.put('/config', (req, res) => {
+  const set = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  for (const k of Object.keys(AI_DEFAULTS) as AiConfigKey[]) {
+    if (body[k] == null) continue;
+    let v = String(body[k]).trim();
+    if (AI_BOOLEAN_KEYS.includes(k)) v = v === 'false' ? 'false' : 'true';
+    if (k === 'aiCallMaxMinutes') v = String(Math.min(60, Math.max(1, Number(v) || 15)));
+    if (k === 'aiRetentionDays') v = String(Math.min(3650, Math.max(1, Number(v) || 90)));
+    if (k === 'aiFiscalYearStart') v = String(Math.min(12, Math.max(1, Number(v) || 1))).padStart(2, '0');
+    if (k === 'aiTimezone') { try { new Intl.DateTimeFormat('en', { timeZone: v }); } catch { return res.status(400).json({ error: 'Unknown time zone.' }); } }
+    if (k === 'aiDisclaimer') v = v.slice(0, 300);
+    set.run(k, v);
+  }
+  audit(req.user!.email, 'ai.config', undefined, Object.keys(body).join(', '));
+  res.json(overview());
+});
+
+const VOICE_KEY = /^aiVoice_(openai|xai|gemini|elevenlabs|deepgram|inworld)(_(realtime|agent|think|speak|tts|en|ar|ur|hi))?$/;
+aiAdmin.put('/voice-settings', (req, res) => {
+  const set = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  for (const [k, v] of Object.entries((req.body ?? {}) as Record<string, unknown>)) {
+    if (!VOICE_KEY.test(k)) return res.status(400).json({ error: `Unknown voice setting ${k}.` });
+    set.run(k, String(v ?? '').trim().slice(0, 300));
+  }
+  audit(req.user!.email, 'ai.voice-settings', undefined, Object.keys(req.body ?? {}).join(', '));
+  res.json(overview());
+});
+
+aiAdmin.get('/instructions', (_req, res) => res.json(Object.fromEntries(INSTR_SURFACES.map((s) => [s, { current: currentInstructions(s), history: instructionHistory(s) }]))));
+aiAdmin.put('/instructions/:surface', (req, res) => {
+  const s = req.params.surface as InstrSurface;
+  if (!INSTR_SURFACES.includes(s)) return res.status(404).json({ error: 'Unknown surface.' });
+  const v = saveInstructions(s, typeof req.body?.text === 'string' ? req.body.text : '', req.user!.email);
+  audit(req.user!.email, 'ai.instructions', s, `version ${v}`);
+  res.json({ version: v });
+});
+aiAdmin.post('/instructions/:surface/restore/:version', (req, res) => {
+  const s = req.params.surface as InstrSurface;
+  if (!INSTR_SURFACES.includes(s)) return res.status(404).json({ error: 'Unknown surface.' });
+  try {
+    const v = restoreInstructions(s, Number(req.params.version), req.user!.email);
+    audit(req.user!.email, 'ai.instructions-restore', s, `version ${req.params.version} → ${v}`);
+    res.json({ version: v });
+  } catch (e) {
+    res.status(404).json({ error: (e as Error).message });
+  }
+});
+
+const kbUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 26 * 1024 * 1024, files: 1 } });
+aiAdmin.get('/knowledge', (_req, res) => res.json({ documents: listKbDocs() }));
+aiAdmin.post('/knowledge', kbUpload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a file.' });
+  try {
+    addKbDoc(str(req.body?.title, 200), Buffer.from(req.file.originalname, 'latin1').toString('utf8'), req.file.buffer, req.user!.email);
+    res.status(201).json({ documents: listKbDocs() });
+  } catch (e) {
+    if (e instanceof KbError) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+});
+aiAdmin.post('/knowledge/:id/reindex', (req, res) => {
+  reindexKbDoc(Number(req.params.id));
+  res.json({ documents: listKbDocs() });
+});
+aiAdmin.delete('/knowledge/:id', (req, res) => {
+  try {
+    removeKbDoc(Number(req.params.id), req.user!.email);
+    res.json({ documents: listKbDocs() });
+  } catch (e) {
+    if (e instanceof KbError) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
 });

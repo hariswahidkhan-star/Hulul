@@ -23,8 +23,8 @@ export const FEATURES: { id: Feature; label: string; description: string }[] = [
 const AUTO: Record<Feature, ProviderId[]> = {
   chat: ['anthropic', 'openai', 'gemini', 'xai', 'compatible'],
   explain: ['anthropic', 'openai', 'gemini', 'xai', 'compatible'],
-  stt: ['openai', 'deepgram', 'elevenlabs', 'gemini'],
-  tts: ['elevenlabs', 'openai', 'inworld', 'deepgram', 'gemini'],
+  stt: ['openai', 'elevenlabs', 'deepgram'],
+  tts: ['elevenlabs', 'inworld', 'gemini', 'deepgram'],
   realtime: ['openai', 'gemini', 'xai', 'elevenlabs', 'deepgram', 'inworld'],
   embeddings: ['openai', 'gemini', 'compatible'],
 };

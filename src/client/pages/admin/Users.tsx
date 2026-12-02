@@ -215,6 +215,7 @@ export default function UsersAdmin() {
                         <div style={{ display: 'inline-flex', gap: 4 }}>
                           <button className="btn btn-sm" disabled={!manageable(u) || u.id === me?.id} onClick={() => startEdit(u)} title={u.id === me?.id ? 'You cannot change your own access' : undefined}><SlidersHorizontal size={13} /> Access</button>
                           <button className="btn btn-sm" disabled={!manageable(u)} onClick={() => { setErr(null); setResetFor(u); }}><KeyRound size={13} /> Password</button>
+                          <button className="btn btn-sm btn-ghost" disabled={!manageable(u)} title="Erase this user's AI conversations, notes, attachments and voice records" onClick={async () => { if (confirm(`Erase all AI assistant data of ${u.email}? This cannot be undone.`)) { try { await api.send('DELETE', `/api/admin/users/${u.id}/ai-data`); toast('AI data erased'); } catch (e) { toast((e as Error).message, true); } } }}>Erase AI data</button>
                         </div>
                       </td>
                     </tr>

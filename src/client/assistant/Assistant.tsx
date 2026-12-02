@@ -1,44 +1,44 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useLocation } from 'react-router-dom';
-import { Copy, Mic, MicOff, Phone, PhoneOff, RotateCcw, Send, Sparkles, Square, Volume2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  Check, ChevronLeft, Copy, Download, FileText, History, Loader2, Mic, MicOff, Paperclip, Pencil, Phone, Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, Square, StickyNote, Trash2, Volume2, X,
+} from 'lucide-react';
 import { useSession } from '../lib/session';
+import { api } from '../lib/api';
 import { toast } from '../components/ui';
 import { Markdown } from './Markdown';
-import { canListen, canSpeak, LANGS, recognitionCtor, Speaker, voicesReady, type Lang, type Recognition } from './speech';
+import { ChartCard, tablesIn } from './ChartCard';
+import { snapshot, fillForm } from './screen';
+import { strings, type UiLang } from './i18n';
+import { canListen, canSpeak, LANGS, recognitionCtor, Speaker, voicesReady, type Lang } from './speech';
+import { VoiceCall } from './VoiceCall';
 
-interface Msg {
-  role: 'user' | 'assistant';
-  content: string;
-  steps?: string[];
-  error?: boolean;
-  voice?: boolean;
+type UiEv = Record<string, unknown>;
+export interface Msg { id?: number; role: 'user' | 'assistant'; content: string; steps?: string[]; ui?: UiEv[]; error?: boolean; voice?: boolean; notice?: string; streaming?: boolean; attachments?: string[] }
+interface Status {
+  enabled: boolean; configured: boolean; adminAgent: boolean;
+  features: { attachments: boolean; dictation: boolean; readAloud: boolean; voiceCalls: string[]; browserSpeech: boolean; agentActions: boolean };
+  disclaimer: string; callMaxMinutes: number;
 }
-
-type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
+interface Conv { id: number; title: string; surface: string; updatedAt: string }
+interface Note { id: number; title: string; content: string; createdAt: string }
 
 const SUGGESTIONS: Record<string, string[]> = {
-  _: ['Give me an executive summary across all dashboards', 'What are the biggest risks in working capital right now?', 'How is cash flow tracking against forecast?'],
+  _: ['Give me an executive summary across all dashboards', 'What are the biggest working-capital risks right now?', 'How is cash flow tracking against forecast?'],
   'ap-aging': ['Summarise AP aging this month vs last month', 'Which vendors are most overdue beyond 90 days?', 'How much of AP is over 180 days?'],
   'ar-aging': ['Summarise receivables and retention this month', 'Who are the top 10 customers by balance?', 'How has the AR balance trended this year?'],
   'financial-kpis': ['Explain the KPIs for the latest YTD period', 'How do DSO and DPO compare with last year?', 'Which channels are behind budget?'],
   'cash-flow': ['What is the closing cash forecast for the year?', 'Which months have negative net cash flow?', 'Compare actual receipts with forecast'],
   'unbilled-revenue': ['Summarise unbilled revenue by age', 'Which customers have the most unbilled revenue over a year old?', 'Which projects carry the largest unbilled balance?'],
-  'projects-poc': ['Summarise the project portfolio', 'Which projects are over budget on cost?', 'How is revenue tracking against budget in the income statement?'],
+  'projects-poc': ['Summarise the project portfolio', 'Which projects are over budget on cost?', 'How is revenue tracking against budget?'],
+  admin: ['What needs my attention in the control centre?', 'Which data issues are still open?', 'Show AI usage and spend this month'],
+  payments: ['Which payment requests are waiting for review?', 'Summarise payment requests by status', 'What is the total of approved requests not yet paid?'],
+  issues: ['Which data issues are open and what do I need to fix?', 'Explain how to fix the most important issue'],
 };
 
-/** Read the assistant's NDJSON stream. */
-async function streamChat(
-  messages: { role: 'user' | 'assistant'; content: string }[],
-  opts: { voice: boolean; page: string | null; signal: AbortSignal },
-  on: { text: (t: string) => void; tool: (label: string) => void },
-) {
-  const res = await fetch('/api/assistant/chat', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, voice: opts.voice, page: opts.page }),
-    signal: opts.signal,
-  });
+/** Read the SSE stream of a chat turn. */
+async function streamChat(body: object, signal: AbortSignal, on: (ev: Record<string, unknown>) => void) {
+  const res = await fetch('/api/assistant/chat', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!res.ok || !res.body) {
     let msg = `The assistant could not answer (${res.status}).`;
     try { msg = (await res.json()).error ?? msg; } catch { /* not JSON */ }
@@ -52,352 +52,415 @@ async function streamChat(
     const { value, done } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line) continue;
-      const ev = JSON.parse(line) as { type: string; text?: string; label?: string; message?: string };
-      if (ev.type === 'text' && ev.text) on.text(ev.text);
-      else if (ev.type === 'tool' && ev.label) on.tool(ev.label);
-      else if (ev.type === 'error') throw new Error(ev.message ?? 'The assistant could not answer.');
+    let i: number;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const data = chunk.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('');
+      if (data) on(JSON.parse(data));
     }
   }
 }
 
-function load(key: string): Msg[] {
-  try {
-    const v = JSON.parse(sessionStorage.getItem(key) ?? '[]');
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
+/** Play read-aloud through the routed provider; fall back to the browser's speech. */
+export async function readAloud(text: string, lang: string, preferServer: boolean, onEnd?: () => void): Promise<() => void> {
+  if (preferServer) {
+    try {
+      const r = await fetch('/api/assistant/tts', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text.slice(0, 2000) }) });
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        const a = new Audio(url);
+        a.onended = () => { URL.revokeObjectURL(url); onEnd?.(); };
+        await a.play();
+        return () => { a.pause(); URL.revokeObjectURL(url); };
+      }
+    } catch { /* fall back */ }
   }
+  if (!canSpeak()) { onEnd?.(); return () => undefined; }
+  speechSynthesis.cancel();
+  const sp = new Speaker(lang, 1.03, () => onEnd?.());
+  await voicesReady();
+  sp.push(text);
+  sp.end();
+  return () => sp.stop();
 }
 
 export function Assistant() {
   const { user, platform } = useSession();
   const loc = useLocation();
-  const page = /^\/d\/([^/]+)/.exec(loc.pathname)?.[1] ?? null;
-  const storeKey = `hfi-ai-${user?.id ?? 0}`;
+  const nav = useNavigate();
+  const [status, setStatus] = useState<Status | null>(null);
   const [open, setOpen] = useState(false);
-  const [msgs, setMsgs] = useState<Msg[]>(() => load(storeKey));
+  const [view, setView] = useState<'chat' | 'history' | 'notes'>('chat');
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [convId, setConvId] = useState<number | null>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [lang, setLang] = useState<Lang>(() => { try { return (localStorage.getItem('hfi-ai-lang') as Lang) || 'en-US'; } catch { return 'en-US'; } });
+  const ui: UiLang = lang.startsWith('ar') ? 'ar' : 'en';
+  const t = strings(ui);
+  const onAdminPage = loc.pathname.startsWith('/admin');
+  const [surfacePick, setSurfacePick] = useState<'auto' | 'user' | 'admin'>('auto');
+  const surface: 'user' | 'admin' = status?.adminAgent && (surfacePick === 'admin' || (surfacePick === 'auto' && onAdminPage)) ? 'admin' : 'user';
   const [dictating, setDictating] = useState(false);
+  const [attach, setAttach] = useState<{ id: number; fileName: string; status: string }[]>([]);
   const [call, setCall] = useState(false);
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [heard, setHeard] = useState('');
-  const [muted, setMuted] = useState(false);
-  const [callError, setCallError] = useState<string | null>(null);
-
-  const msgsRef = useRef(msgs);
-  msgsRef.current = msgs;
+  const [convs, setConvs] = useState<Conv[]>([]);
+  const [q, setQ] = useState('');
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [actionState, setActionState] = useState<Record<number, string>>({});
   const abortRef = useRef<AbortController | null>(null);
-  const recRef = useRef<Recognition | null>(null);
-  const speakerRef = useRef<Speaker | null>(null);
-  const callRef = useRef({ active: false, muted: false, lang: lang as string, page });
-  callRef.current.lang = lang;
-  callRef.current.page = page;
-  callRef.current.muted = muted;
+  const recRef = useRef<{ stop(): void } | null>(null);
+  const stopAudioRef = useRef<(() => void) | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  const page = /^\/d\/([^/]+)/.exec(loc.pathname)?.[1] ?? null;
 
-  useEffect(() => { try { sessionStorage.setItem(storeKey, JSON.stringify(msgs.slice(-40))); } catch { /* storage unavailable */ } }, [msgs, storeKey]);
+  const loadStatus = useCallback(() => void api.get<Status>('/api/assistant/status').then(setStatus).catch(() => setStatus(null)), []);
+  useEffect(() => { if (user) loadStatus(); }, [user, loadStatus, platform]);
   useEffect(() => { try { localStorage.setItem('hfi-ai-lang', lang); } catch { /* storage unavailable */ } }, [lang]);
-  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' }); }, [msgs, open, call]);
-  useEffect(() => { if (open && !call) setTimeout(() => inputRef.current?.focus(), 50); }, [open, call]);
-  useEffect(() => () => { callRef.current.active = false; abortRef.current?.abort(); recRef.current?.abort(); speakerRef.current?.stop(); }, []);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' }); }, [msgs, open, view]);
+  useEffect(() => { if (open && view === 'chat' && !call) setTimeout(() => inputRef.current?.focus(), 50); }, [open, view, call]);
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOpen((o) => !o); }
+      if (e.key === 'Escape' && open && !call) { setOpen(false); launcherRef.current?.focus(); }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [open, call]);
+  useEffect(() => () => { abortRef.current?.abort(); recRef.current?.stop(); stopAudioRef.current?.(); }, []);
 
-  /** Send a question; streams the answer into the transcript. Returns when the stream ends. */
-  const ask = useCallback(async (text: string, voice: boolean, speaker?: Speaker) => {
-    const q = text.trim();
-    if (!q) return;
-    const history = [...msgsRef.current.filter((m) => !m.error && m.content.trim()), { role: 'user' as const, content: q }].map(({ role, content }) => ({ role, content }));
-    setMsgs((m) => [...m, { role: 'user', content: q, voice }, { role: 'assistant', content: '', steps: [], voice }]);
+  const handleUi = useCallback((u: UiEv) => {
+    if (typeof u.navigate === 'string') nav(u.navigate);
+    if (Array.isArray(u.fillForm)) {
+      const r = fillForm(u.fillForm as { label: string; value: string }[]);
+      if (r.missing.length) toast(`Could not find: ${r.missing.join(', ')}`, true);
+    }
+  }, [nav]);
+
+  /** Send a question (or regenerate / edit) and stream the answer. */
+  const ask = useCallback(async (text: string, opts: { regenerate?: boolean; editMessageId?: number; voice?: boolean } = {}) => {
+    const qtext = text.trim();
+    if (!qtext && !opts.regenerate) return;
+    const ready = attach.filter((a) => a.status === 'ready');
+    setMsgs((m) => {
+      let base = m;
+      if (opts.regenerate) { const i = base.map((x) => x.role).lastIndexOf('assistant'); if (i >= 0) base = base.slice(0, i); }
+      if (opts.editMessageId) { const i = base.findIndex((x) => x.id === opts.editMessageId); if (i >= 0) base = base.slice(0, i); }
+      return [...base, ...(opts.regenerate ? [] : [{ role: 'user' as const, content: qtext, voice: opts.voice, attachments: ready.map((a) => a.fileName) }]), { role: 'assistant', content: '', steps: [], ui: [], streaming: true }];
+    });
+    setAttach([]);
     setBusy(true);
     const ac = new AbortController();
     abortRef.current = ac;
     const patch = (f: (m: Msg) => Msg) => setMsgs((all) => { const c = [...all]; c[c.length - 1] = f(c[c.length - 1]); return c; });
     try {
-      await streamChat(history, { voice, page: callRef.current.page, signal: ac.signal }, {
-        text: (t) => { patch((m) => ({ ...m, content: m.content + t })); speaker?.push(t); },
-        tool: (label) => patch((m) => ({ ...m, steps: [...(m.steps ?? []), label] })),
+      await streamChat({ conversationId: convId, message: qtext, attachments: ready.map((a) => a.id), regenerate: opts.regenerate, editMessageId: opts.editMessageId, voice: !!opts.voice, page, surface, screen: snapshot() }, ac.signal, (ev) => {
+        switch (ev.type) {
+          case 'conversation': setConvId(Number(ev.id)); break;
+          case 'notice': patch((m) => ({ ...m, notice: String(ev.message) })); break;
+          case 'text': patch((m) => ({ ...m, content: m.content + String(ev.text) })); break;
+          case 'tool': patch((m) => ({ ...m, steps: [...(m.steps ?? []), String(ev.label)] })); break;
+          case 'ui': patch((m) => ({ ...m, ui: [...(m.ui ?? []), ev.ui as UiEv] })); handleUi(ev.ui as UiEv); break;
+          case 'error': patch((m) => ({ ...m, content: m.content ? `${m.content}\n\n${String(ev.message)}` : String(ev.message), error: !m.content })); break;
+          case 'saved': {
+            const mid = Number(ev.messageId) || undefined;
+            setMsgs((all) => {
+              const c = [...all];
+              c[c.length - 1] = { ...c[c.length - 1], id: mid, streaming: false };
+              return c;
+            });
+            break;
+          }
+        }
       });
     } catch (e) {
-      if (ac.signal.aborted) {
-        patch((m) => ({ ...m, content: m.content || '_Stopped._' }));
-      } else {
-        const msg = (e as Error).message;
-        patch((m) => ({ ...m, content: msg, error: true }));
-        speaker?.push(msg);
-      }
+      patch((m) => ac.signal.aborted ? { ...m, content: m.content || '_Stopped._', streaming: false } : { ...m, content: (e as Error).message, error: true, streaming: false });
     } finally {
+      patch((m) => ({ ...m, streaming: false }));
       setBusy(false);
       if (abortRef.current === ac) abortRef.current = null;
-      speaker?.end();
     }
-  }, []);
+  }, [attach, convId, page, surface, handleUi]);
 
   const submit = () => {
-    if (busy || !input.trim()) return;
-    const t = input;
+    if (busy || (!input.trim())) return;
+    if (attach.some((a) => a.status !== 'ready' && a.status !== 'failed')) return toast('Wait for the attachment to finish reading.', true);
+    const x = input;
     setInput('');
-    void ask(t, false);
+    void ask(x);
   };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
-  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } };
 
-  // ---------------------------------------------------------------- dictation (text mode)
-  const dictate = () => {
+  // ---------------------------------------------------------------- dictation (provider, else browser)
+  const dictate = async () => {
     if (dictating) { recRef.current?.stop(); return; }
+    const base = input ? input.trimEnd() + ' ' : '';
+    if (status?.features.dictation && typeof MediaRecorder !== 'undefined') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        const rec = new MediaRecorder(stream);
+        const chunks: Blob[] = [];
+        rec.ondataavailable = (e) => chunks.push(e.data);
+        rec.onstop = async () => {
+          stream.getTracks().forEach((x) => x.stop());
+          setDictating(false);
+          const fd = new FormData();
+          fd.append('audio', new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), 'dictation.webm');
+          try {
+            const r = await api.upload<{ text: string; discarded?: boolean; message?: string }>('/api/assistant/stt', fd);
+            if (r.discarded) toast(r.message ?? 'Discarded.', true);
+            else setInput(base + r.text);
+          } catch { browserDictate(base); return; }
+          inputRef.current?.focus();
+        };
+        recRef.current = { stop: () => rec.state !== 'inactive' && rec.stop() };
+        rec.start();
+        setDictating(true);
+        setTimeout(() => recRef.current?.stop(), 120_000);
+        return;
+      } catch { /* fall back to the browser */ }
+    }
+    browserDictate(base);
+  };
+  const browserDictate = (base: string) => {
     const C = recognitionCtor();
-    if (!C) return toast('Voice input is not supported in this browser. Use Chrome, Edge or Safari.', true);
+    if (!C) return toast('Voice input is not available in this browser.', true);
     const rec = new C();
-    rec.lang = lang;
+    if (lang !== 'en-US') rec.lang = lang; // only when the person chose a language; otherwise the browser default
     rec.interimResults = true;
     rec.continuous = false;
-    const base = input ? input.trimEnd() + ' ' : '';
-    rec.onresult = (e) => {
-      let t = '';
-      for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-      setInput(base + t);
-    };
-    rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Microphone access was blocked. Allow it in the browser to use voice.', true); };
+    rec.onresult = (e) => { let s = ''; for (let i = 0; i < e.results.length; i++) s += e.results[i][0].transcript; setInput(base + s); };
+    rec.onerror = (e) => { if (e.error === 'not-allowed') toast('Microphone access was blocked.', true); };
     rec.onend = () => { setDictating(false); recRef.current = null; inputRef.current?.focus(); };
     recRef.current = rec;
     setDictating(true);
     rec.start();
   };
 
-  // ---------------------------------------------------------------- voice call
-  const listen = useCallback(() => {
-    const c = callRef.current;
-    if (!c.active) return;
-    if (c.muted) { setPhase('idle'); return; }
-    const C = recognitionCtor();
-    if (!C) return;
-    const rec = new C();
-    rec.lang = c.lang;
-    rec.interimResults = true;
-    rec.continuous = false;
-    let finalText = '';
-    let fatal = false;
-    rec.onresult = (e) => {
-      let interim = '';
-      finalText = '';
-      for (let i = 0; i < e.results.length; i++) {
-        if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
-        else interim += e.results[i][0].transcript;
-      }
-      setHeard((finalText + ' ' + interim).trim());
-    };
-    rec.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
-        fatal = true;
-        setCallError(e.error === 'audio-capture' ? 'No microphone was found.' : 'Microphone access was blocked. Allow microphone access for this site and start the call again.');
-      }
-    };
-    rec.onend = () => {
-      if (recRef.current === rec) recRef.current = null;
-      if (!callRef.current.active || fatal) { if (fatal) { callRef.current.active = false; setPhase('idle'); } return; }
-      const q = finalText.trim();
-      if (q) {
-        setPhase('thinking');
-        const sp = new Speaker(callRef.current.lang, 1.03, () => { setHeard(''); listen(); }, () => setPhase('speaking'));
-        speakerRef.current = sp;
-        void ask(q, true, sp);
+  // ---------------------------------------------------------------- attachments
+  const pickFile = async (f: File) => {
+    const fd = new FormData();
+    fd.append('file', f, f.name);
+    try {
+      const a = await api.upload<{ id: number; fileName: string; status: string }>('/api/assistant/attachments', fd);
+      setAttach((x) => [...x, a]);
+      const poll = async () => {
+        const s = await api.get<{ id: number; fileName: string; status: string; error?: string }>(`/api/assistant/attachments/${a.id}`);
+        setAttach((x) => x.map((y) => (y.id === a.id ? s : y)));
+        if (s.status === 'failed') toast(`${s.fileName}: ${s.error ?? 'could not be read'}`, true);
+        else if (s.status !== 'ready') setTimeout(() => void poll(), 1500);
+      };
+      setTimeout(() => void poll(), 1000);
+    } catch (e) { toast((e as Error).message, true); }
+  };
+
+  // ---------------------------------------------------------------- history & notes
+  const loadConvs = useCallback((query = '') => void api.get<{ conversations: Conv[] }>(`/api/assistant/conversations${query ? `?q=${encodeURIComponent(query)}` : ''}`).then((r) => setConvs(r.conversations)), []);
+  const openConv = async (id: number) => {
+    const r = await api.get<{ messages: { id: number; role: 'user' | 'assistant'; content: string; meta: { tools?: string[]; ui?: UiEv[]; attachments?: string[] } | null; voice: boolean }[] }>(`/api/assistant/conversations/${id}`);
+    setMsgs(r.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, steps: m.meta?.tools, ui: m.meta?.ui, voice: m.voice, attachments: m.meta?.attachments })));
+    setConvId(id);
+    setView('chat');
+  };
+  const newChat = () => { abortRef.current?.abort(); setMsgs([]); setConvId(null); setView('chat'); setAttach([]); };
+  const loadNotes = () => void api.get<{ notes: Note[] }>('/api/assistant/notes').then((r) => setNotes(r.notes));
+  const saveNote = async (m: Msg) => { try { const r = await api.send<{ notes: Note[] }>('POST', '/api/assistant/notes', { content: m.content, messageId: m.id }); setNotes(r.notes); toast('Saved to your notes'); } catch (e) { toast((e as Error).message, true); } };
+
+  const decide = async (id: number, confirm: boolean) => {
+    setActionState((s) => ({ ...s, [id]: 'running' }));
+    try {
+      if (confirm) {
+        const r = await api.send<{ ok: boolean; message: string }>('POST', `/api/assistant/actions/${id}/confirm`);
+        setActionState((s) => ({ ...s, [id]: r.ok ? 'done' : `failed: ${r.message}` }));
+        if (r.ok) toast('Change made');
       } else {
-        setTimeout(() => { if (callRef.current.active && !recRef.current && !speakerRef.current) listen(); }, 200);
+        await api.send('POST', `/api/assistant/actions/${id}/cancel`);
+        setActionState((s) => ({ ...s, [id]: 'cancelled' }));
       }
-    };
-    speakerRef.current = null;
-    recRef.current = rec;
-    setPhase('listening');
-    try { rec.start(); } catch { /* already started */ }
-  }, [ask]);
-
-  const startCall = async () => {
-    if (!canListen() || !canSpeak()) return toast('Voice calls need Chrome, Edge or Safari (speech recognition is not available in this browser).', true);
-    setCallError(null);
-    setHeard('');
-    setMuted(false);
-    callRef.current.active = true;
-    callRef.current.muted = false;
-    setCall(true);
-    await voicesReady();
-    const first = (user?.name ?? '').split(/\s+/)[0];
-    const hello = lang.startsWith('ar') ? `مرحباً ${first}. كيف يمكنني مساعدتك؟` : `Hi ${first}, I'm listening. What would you like to know?`;
-    const sp = new Speaker(lang, 1.03, () => listen(), () => setPhase('speaking'));
-    speakerRef.current = sp;
-    setPhase('speaking');
-    sp.push(hello);
-    sp.end();
+    } catch (e) {
+      setActionState((s) => ({ ...s, [id]: `failed: ${(e as Error).message}` }));
+    }
   };
 
-  const interrupt = () => {
-    abortRef.current?.abort();
-    speakerRef.current?.stop();
-    speakerRef.current = null;
-    recRef.current?.abort();
-    recRef.current = null;
-    setHeard('');
-    setTimeout(listen, 150);
-  };
+  const speakMsg = async (text: string) => { stopAudioRef.current?.(); stopAudioRef.current = await readAloud(text.replace(/[#*_`|>-]/g, ' '), lang, !!status?.features.readAloud); };
 
-  const endCall = () => {
-    callRef.current.active = false;
-    abortRef.current?.abort();
-    speakerRef.current?.stop();
-    speakerRef.current = null;
-    recRef.current?.abort();
-    recRef.current = null;
-    setCall(false);
-    setPhase('idle');
-    setHeard('');
-  };
+  const suggestions = useMemo(() => {
+    const key = surface === 'admin' ? 'admin' : loc.pathname.startsWith('/payments') ? 'payments' : loc.pathname.startsWith('/issues') ? 'issues' : page ?? '_';
+    return SUGGESTIONS[key] ?? SUGGESTIONS._;
+  }, [surface, loc.pathname, page]);
 
-  const toggleMute = () => {
-    const m = !muted;
-    setMuted(m);
-    callRef.current.muted = m;
-    if (m) { recRef.current?.abort(); recRef.current = null; setPhase((p) => (p === 'listening' ? 'idle' : p)); }
-    else if (phase === 'idle' || phase === 'listening') setTimeout(listen, 50);
-  };
-
-  const readAloud = (text: string) => {
-    if (!canSpeak()) return;
-    speechSynthesis.cancel();
-    const sp = new Speaker(lang, 1.03, () => undefined);
-    void voicesReady().then(() => { sp.push(text); sp.end(); });
-  };
-
-  const newChat = () => {
-    if (call) endCall();
-    abortRef.current?.abort();
-    setMsgs([]);
-  };
-
-  if (!user || !platform || platform.ai?.enabled === false) return null;
-  const configured = platform.ai?.configured !== false;
-  const voiceOn = platform.ai?.voice !== false;
-  const suggestions = SUGGESTIONS[page ?? '_'] ?? SUGGESTIONS._;
-  const lastAnswer = [...msgs].reverse().find((m) => m.role === 'assistant');
-  const phaseLabel = callError ? 'Call stopped' : muted ? 'Microphone muted' : phase === 'listening' ? 'Listening…' : phase === 'thinking' ? 'Looking at your data…' : phase === 'speaking' ? 'Speaking — tap to interrupt' : 'Connecting…';
+  if (!user || !platform || !status || !status.enabled || loc.pathname.startsWith('/account/password')) return null;
+  const lastAssistant = msgs.map((m) => m.role).lastIndexOf('assistant');
 
   return (
     <>
       {!open && (
-        <button className="ai-fab" onClick={() => setOpen(true)} aria-label="Open Hulul AI assistant">
-          <Sparkles size={18} /> <span>Ask AI</span>
+        <button ref={launcherRef} className="ai-orb-launch" onClick={() => setOpen(true)} aria-label={`${t.ask} (Ctrl+K)`} title={`${t.ask} — Ctrl+K`}>
+          <span className="ai-orb-ring" aria-hidden /><span className="ai-orb-ring r2" aria-hidden /><Sparkles size={20} />
         </button>
       )}
       {open && (
-        <aside className="ai-panel" role="dialog" aria-label="Hulul AI assistant">
+        <aside className="ai-panel" role="dialog" aria-label={t.title} dir={ui === 'ar' ? 'rtl' : 'ltr'}>
           <header className="ai-head">
             <div className="ai-title">
               <span className="ai-logo"><Sparkles size={16} /></span>
               <div>
-                <div className="ai-name">Hulul AI</div>
-                <div className="ai-sub">Answers from the dashboards you can access</div>
+                <div className="ai-name">{t.title}{surface === 'admin' && <span className="badge badge-warn ai-mode-badge"><ShieldCheck size={11} /> {t.admin}</span>}</div>
+                <div className="ai-sub">{t.sub}</div>
               </div>
             </div>
             <div className="ai-head-actions">
-              <select className="ai-lang" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Voice language">
+              <select className="ai-lang" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Language">
                 {LANGS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
               </select>
-              {voiceOn && configured && !call && (
-                <button className="icon-btn ai-call-btn" onClick={startCall} title="Start a voice conversation" aria-label="Start voice call"><Phone size={16} /></button>
+              {status.adminAgent && (
+                <button className={`icon-btn ${surface === 'admin' ? 'on' : ''}`} title={surface === 'admin' ? t.user : t.admin} aria-label={surface === 'admin' ? t.user : t.admin} onClick={() => setSurfacePick(surface === 'admin' ? 'user' : 'admin')}><ShieldCheck size={16} /></button>
               )}
-              <button className="icon-btn" onClick={newChat} title="New conversation" aria-label="New conversation"><RotateCcw size={16} /></button>
-              <button className="icon-btn" onClick={() => { endCall(); setOpen(false); }} title="Close" aria-label="Close assistant"><X size={16} /></button>
+              {status.configured && !call && (status.features.voiceCalls.length > 0 || (status.features.browserSpeech && canListen())) && (
+                <button className="icon-btn ai-call-btn" onClick={() => setCall(true)} title={t.call} aria-label={t.call}><Phone size={16} /></button>
+              )}
+              <button className="icon-btn" onClick={() => { setView(view === 'history' ? 'chat' : 'history'); loadConvs(); }} title={t.history} aria-label={t.history}><History size={16} /></button>
+              <button className="icon-btn" onClick={() => { setView(view === 'notes' ? 'chat' : 'notes'); loadNotes(); }} title={t.notes} aria-label={t.notes}><StickyNote size={16} /></button>
+              <button className="icon-btn" onClick={newChat} title={t.newChat} aria-label={t.newChat}><Plus size={16} /></button>
+              <button className="icon-btn" onClick={() => { setCall(false); setOpen(false); }} title={t.close} aria-label={t.close}><X size={16} /></button>
             </div>
           </header>
 
           {call ? (
-            <div className="ai-call">
-              <button className={`ai-orb ai-orb-${callError ? 'idle' : muted ? 'idle' : phase}`} onClick={phase === 'speaking' || phase === 'thinking' ? interrupt : undefined} aria-label={phase === 'speaking' ? 'Interrupt' : phaseLabel}>
-                <span className="ai-orb-core">{phase === 'listening' ? <Mic size={34} /> : <Sparkles size={34} />}</span>
-              </button>
-              <div className="ai-phase" aria-live="polite">{phaseLabel}</div>
-              {callError && <div className="ai-call-error">{callError}</div>}
-              <div className="ai-heard">{heard || (phase === 'listening' ? (lang.startsWith('ar') ? 'تحدث الآن…' : 'Go ahead, I’m listening…') : '')}</div>
-              {lastAnswer && lastAnswer.content && phase !== 'listening' && (
-                <div className="ai-call-answer">
-                  {lastAnswer.steps && lastAnswer.steps.length > 0 && <div className="ai-steps">{lastAnswer.steps.map((s, i) => <span key={i}>{s}</span>)}</div>}
-                  {lastAnswer.content}
+            <VoiceCall status={status} lang={lang} t={t} page={page} onEnd={(transcript, savedConv) => { setCall(false); if (transcript.length) setMsgs((m) => [...m, ...transcript]); if (savedConv) setConvId(savedConv); }} onUi={handleUi} />
+          ) : view === 'history' ? (
+            <div className="ai-body">
+              <button className="btn btn-sm btn-ghost" onClick={() => setView('chat')}><ChevronLeft size={14} /> {t.title}</button>
+              <span className="issue-search"><Search size={14} /><input className="input" value={q} onChange={(e) => { setQ(e.target.value); loadConvs(e.target.value); }} placeholder={t.searchHistory} aria-label={t.searchHistory} /></span>
+              {!convs.length && <div className="muted">{t.noHistory}</div>}
+              {convs.map((c) => (
+                <div key={c.id} className="ai-conv">
+                  <button className="ai-conv-open" onClick={() => void openConv(c.id)}><b>{c.title}</b><span className="cell-sub">{new Date(c.updatedAt).toLocaleString()}{c.surface === 'admin' ? ' · admin' : ''}</span></button>
+                  <button className="icon-btn" title={t.rename} aria-label={t.rename} onClick={async () => { const n = prompt(t.rename, c.title); if (n) { await api.send('PATCH', `/api/assistant/conversations/${c.id}`, { title: n }); loadConvs(q); } }}><Pencil size={13} /></button>
+                  <a className="icon-btn" title={t.export} aria-label={t.export} href={`/api/assistant/conversations/${c.id}/export`}><Download size={13} /></a>
+                  <button className="icon-btn" title={t.delete} aria-label={t.delete} onClick={async () => { if (confirm(`${t.delete}?`)) { await api.send('DELETE', `/api/assistant/conversations/${c.id}`); if (convId === c.id) newChat(); loadConvs(q); } }}><Trash2 size={13} /></button>
                 </div>
-              )}
-              <div className="ai-call-controls">
-                <button className={`ai-ctl ${muted ? 'on' : ''}`} onClick={toggleMute} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} title={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff size={20} /> : <Mic size={20} />}</button>
-                <button className="ai-ctl ai-ctl-end" onClick={endCall} aria-label="End call" title="End call"><PhoneOff size={20} /></button>
-                <button className="ai-ctl" onClick={interrupt} disabled={phase === 'listening'} aria-label="Interrupt and listen" title="Interrupt"><Square size={18} /></button>
-              </div>
-              <div className="ai-call-note">Speech is recognised and spoken by your browser. The transcript is kept in the chat.</div>
+              ))}
+            </div>
+          ) : view === 'notes' ? (
+            <div className="ai-body">
+              <button className="btn btn-sm btn-ghost" onClick={() => setView('chat')}><ChevronLeft size={14} /> {t.title}</button>
+              {!notes.length && <div className="muted">{t.noNotes}</div>}
+              {notes.map((n) => (
+                <div key={n.id} className="ai-note">
+                  <div className="ai-note-head"><b>{n.title}</b><button className="icon-btn" aria-label={t.delete} onClick={async () => { const r = await api.send<{ notes: Note[] }>('DELETE', `/api/assistant/notes/${n.id}`); setNotes(r.notes); }}><Trash2 size={13} /></button></div>
+                  <Markdown text={n.content} />
+                  <span className="cell-sub">{new Date(n.createdAt).toLocaleString()}</span>
+                </div>
+              ))}
             </div>
           ) : (
             <>
-              <div className="ai-body" ref={scrollRef}>
-                {!configured && (
-                  <div className="alert alert-warn" style={{ margin: 0 }}>
-                    <div>The AI assistant is not configured yet. An administrator must add an Anthropic API key as <code>ANTHROPIC_API_KEY</code> in the server environment.</div>
-                  </div>
-                )}
-                {!msgs.length && configured && (
+              <div className="ai-body" ref={scrollRef} aria-live="polite">
+                {!status.configured && <div className="alert alert-warn" style={{ margin: 0 }}><div>{t.notConfigured}</div></div>}
+                {!msgs.length && status.configured && (
                   <div className="ai-empty">
-                    <div className="ai-empty-title">Hello {user.name.split(/\s+/)[0]} 👋</div>
-                    <div className="ai-empty-sub">Ask anything about your financial data — in English or Arabic, by typing, dictating, or starting a voice call. Answers use the same figures as the dashboards and only the dashboards you have access to.</div>
-                    <div className="ai-suggest">
-                      {suggestions.map((s) => <button key={s} className="ai-chip" onClick={() => void ask(s, false)}>{s}</button>)}
-                    </div>
+                    <div className="ai-empty-title">{t.hello} {user.name.split(/\s+/)[0]}</div>
+                    <div className="ai-empty-sub">{t.intro}</div>
+                    <div className="ai-suggest">{suggestions.map((s) => <button key={s} className="ai-chip" onClick={() => void ask(s)}>{s}</button>)}</div>
                   </div>
                 )}
                 {msgs.map((m, i) => (
                   <div key={i} className={`ai-msg ai-${m.role} ${m.error ? 'ai-error' : ''}`}>
-                    {m.role === 'assistant' && m.steps && m.steps.length > 0 && (
-                      <div className="ai-steps">{m.steps.map((s, j) => <span key={j}>{s}</span>)}</div>
-                    )}
+                    {m.notice && <div className="ai-notice">{m.notice}</div>}
+                    {m.role === 'assistant' && m.steps && m.steps.length > 0 && <div className="ai-steps">{m.steps.map((s, j) => <span key={j}>{s}</span>)}</div>}
                     {m.role === 'assistant' ? (
-                      m.content ? <Markdown text={m.content} /> : <div className="ai-typing" aria-label="Thinking"><i /><i /><i /></div>
+                      <>
+                        {m.content ? <Markdown text={m.content} /> : m.streaming ? <div className="ai-typing" aria-label="Thinking"><i /><i /><i /></div> : null}
+                        {!m.streaming && tablesIn(m.content).slice(0, 1).map((tb, k) => <ChartCard key={k} table={tb} />)}
+                        <UiCards m={m} t={t} actionState={actionState} decide={decide} />
+                      </>
                     ) : (
-                      <div className="ai-user-text">{m.voice && <Mic size={12} style={{ marginRight: 4, verticalAlign: -1 }} />}{m.content}</div>
+                      <div className="ai-user-text">
+                        {m.voice && <Mic size={12} style={{ marginInlineEnd: 4, verticalAlign: -1 }} />}{m.content}
+                        {m.attachments?.length ? <div className="ai-att-names">{m.attachments.map((a) => <span key={a}><FileText size={11} /> {a}</span>)}</div> : null}
+                      </div>
                     )}
-                    {m.role === 'assistant' && m.content && !m.error && !(busy && i === msgs.length - 1) && (
+                    {!m.streaming && !busy && (
                       <div className="ai-msg-actions">
-                        <button className="icon-btn" title="Copy" aria-label="Copy answer" onClick={() => { void navigator.clipboard?.writeText(m.content); toast('Copied'); }}><Copy size={13} /></button>
-                        {canSpeak() && <button className="icon-btn" title="Read aloud" aria-label="Read answer aloud" onClick={() => readAloud(m.content)}><Volume2 size={13} /></button>}
+                        {m.role === 'assistant' && m.content && !m.error && (
+                          <>
+                            <button className="icon-btn" title={t.copy} aria-label={t.copy} onClick={() => { void navigator.clipboard?.writeText(m.content); toast('Copied'); }}><Copy size={13} /></button>
+                            <button className="icon-btn" title={t.readAloud} aria-label={t.readAloud} onClick={() => void speakMsg(m.content)}><Volume2 size={13} /></button>
+                            <button className="icon-btn" title={t.save} aria-label={t.save} onClick={() => void saveNote(m)}><StickyNote size={13} /></button>
+                          </>
+                        )}
+                        {m.role === 'assistant' && i === lastAssistant && <button className="icon-btn" title={t.regenerate} aria-label={t.regenerate} onClick={() => void ask('', { regenerate: true })}><RefreshCw size={13} /></button>}
+                        {m.role === 'user' && m.id && <button className="icon-btn" title={t.edit} aria-label={t.edit} onClick={() => { const n = prompt(t.edit, m.content); if (n && n.trim()) void ask(n, { editMessageId: m.id }); }}><Pencil size={13} /></button>}
                       </div>
                     )}
                   </div>
                 ))}
+                {msgs.length > 0 && !busy && status.disclaimer && <div className="ai-disclaimer">{status.disclaimer}</div>}
               </div>
               <footer className="ai-foot">
-                <textarea
-                  ref={inputRef}
-                  className="ai-input"
-                  rows={1}
-                  dir="auto"
-                  placeholder={dictating ? 'Listening…' : 'Ask about AP, AR, cash flow, KPIs, projects…'}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={onKey}
-                  disabled={!configured}
-                />
-                {canListen() && voiceOn && (
-                  <button className={`icon-btn ai-mic ${dictating ? 'on' : ''}`} onClick={dictate} disabled={!configured} title={dictating ? 'Stop dictation' : 'Dictate'} aria-label={dictating ? 'Stop dictation' : 'Dictate question'}>
-                    {dictating ? <MicOff size={17} /> : <Mic size={17} />}
-                  </button>
+                {attach.length > 0 && (
+                  <div className="ai-attach-list">
+                    {attach.map((a) => <span key={a.id} className={`ai-attach ${a.status}`}>{a.status === 'ready' ? <Check size={12} /> : a.status === 'failed' ? <X size={12} /> : <Loader2 size={12} className="spin" />} {a.fileName}<button className="icon-btn" aria-label="Remove" onClick={() => setAttach((x) => x.filter((y) => y.id !== a.id))}><X size={11} /></button></span>)}
+                  </div>
                 )}
-                {busy ? (
-                  <button className="btn btn-sm ai-send" onClick={() => abortRef.current?.abort()} aria-label="Stop answer"><Square size={14} /></button>
-                ) : (
-                  <button className="btn btn-primary btn-sm ai-send" onClick={submit} disabled={!input.trim() || !configured} aria-label="Send"><Send size={14} /></button>
-                )}
+                <div className="ai-foot-row">
+                  {status.features.attachments && (
+                    <>
+                      <button className="icon-btn ai-mic" onClick={() => fileRef.current?.click()} title={t.attach} aria-label={t.attach} disabled={!status.configured}><Paperclip size={17} /></button>
+                      <input ref={fileRef} type="file" hidden accept=".pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md,.png,.jpg,.jpeg,.webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) void pickFile(f); e.target.value = ''; }} />
+                    </>
+                  )}
+                  <textarea ref={inputRef} className="ai-input" rows={1} dir="auto" placeholder={dictating ? t.listening : t.placeholder} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey} disabled={!status.configured} aria-label={t.placeholder} />
+                  {(status.features.dictation || (status.features.browserSpeech && canListen())) && (
+                    <button className={`icon-btn ai-mic ${dictating ? 'on' : ''}`} onClick={() => void dictate()} disabled={!status.configured} title={dictating ? t.stopDictate : t.dictate} aria-label={dictating ? t.stopDictate : t.dictate}>{dictating ? <MicOff size={17} /> : <Mic size={17} />}</button>
+                  )}
+                  {busy
+                    ? <button className="btn btn-sm ai-send" onClick={() => abortRef.current?.abort()} aria-label={t.stop}><Square size={14} /></button>
+                    : <button className="btn btn-primary btn-sm ai-send" onClick={submit} disabled={!input.trim() || !status.configured} aria-label={t.send}><Send size={14} /></button>}
+                </div>
               </footer>
             </>
           )}
         </aside>
+      )}
+    </>
+  );
+}
+
+function UiCards({ m, t, actionState, decide }: { m: Msg; t: ReturnType<typeof strings>; actionState: Record<number, string>; decide: (id: number, ok: boolean) => void }) {
+  const evs = m.ui ?? [];
+  const sources = [
+    ...evs.filter((u) => u.source).map((u) => u.source as { label: string; link?: string }),
+    ...evs.filter((u) => Array.isArray(u.sources)).flatMap((u) => u.sources as { label: string; link?: string }[]),
+  ];
+  const uniq = sources.filter((s, i) => sources.findIndex((x) => x.label === s.label) === i);
+  return (
+    <>
+      {evs.filter((u) => u.action).map((u, k) => {
+        const a = u.action as { id: number; title: string; changes: { field: string; from: string; to: string }[]; approve?: boolean };
+        const st = actionState[a.id];
+        return (
+          <div key={k} className="ai-action-card" role="group" aria-label={t.proposal}>
+            <div className="ai-action-head"><ShieldCheck size={14} /> {t.proposal}</div>
+            <div className="ai-action-title">{a.title}</div>
+            <table className="ai-diff"><tbody>{a.changes.map((c, j) => <tr key={j}><th>{c.field}</th><td className="from">{c.from || '—'}</td><td aria-hidden>→</td><td className="to">{c.to}</td></tr>)}</tbody></table>
+            {!st && <div className="ai-action-buttons"><button className="btn btn-sm btn-primary" onClick={() => decide(a.id, true)}><Check size={13} /> {a.approve ? t.approve : t.confirm}</button><button className="btn btn-sm" onClick={() => decide(a.id, false)}>{t.cancel}</button></div>}
+            {st === 'running' && <div className="muted"><Loader2 size={13} className="spin" /> …</div>}
+            {st === 'done' && <div className="ai-test ok"><Check size={13} /> {t.done}</div>}
+            {st === 'cancelled' && <div className="muted">{t.cancelled}</div>}
+            {st?.startsWith('failed') && <div className="ai-test bad">{st.slice(8)}</div>}
+          </div>
+        );
+      })}
+      {evs.filter((u) => u.navigate).map((u, k) => <div key={`n${k}`} className="ai-nav-note">↗ {t.opened}: {String(u.title ?? u.navigate)}</div>)}
+      {evs.some((u) => u.fillForm) && <div className="ai-nav-note">✎ {t.filled}</div>}
+      {uniq.length > 0 && (
+        <div className="ai-sources"><span>{t.sources}:</span>{uniq.map((s, k) => s.link ? <a key={k} href={s.link}>{s.label}</a> : <span key={k}>{s.label}</span>)}</div>
       )}
     </>
   );

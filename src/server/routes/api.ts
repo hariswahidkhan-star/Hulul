@@ -10,8 +10,12 @@ import { audit, db, DEFAULT_SETTINGS, getSettings, nowIso } from '../db';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { ADMIN_ONLY_GRANTS, atLeast, CAPABILITIES, hasCap, LEVELS, levelFor, normalisePermissions, type AccessLevel, type Capability, type Permissions } from '../../shared/access';
 import { redactForSummary } from '../redact';
-import { aiConfigured, chat, validateHistory } from '../assistant';
-import { checkSpend, recordUsage, SpendLimited } from '../ai/usage';
+import { aiConfigured } from '../assistant';
+import { aiConfig } from '../ai/config';
+import { candidates, FEATURES } from '../ai/routing';
+import { getProvider } from '../ai/providers';
+import { eraseUserAiData } from '../ai/conversations';
+import { assistantApi } from './assistantApi';
 import { aiAdmin, isAiOwner } from './aiAdmin';
 import { act, addFiles, canUsePayments, createRequest, editRequest, getFile, getRequest, listRequests, MAX_FILE_MB, MAX_FILES, PAY_CATEGORIES, PayError, paymentsWorkbook, removeFile, type PayAction } from '../payments';
 import { listNotifications, markRead, people, postTeams, validTeamsUrl } from '../notify';
@@ -19,6 +23,7 @@ import { isAssignee, ISSUE_STATUSES, issuesFor, issuesWorkbook, listIssues, shar
 import { getDataGz, getMeta, getReport, getSource, ingest, listDatasets, publish, revalidate, publishedCrossChecks, publishedFor, remove, unpublish, UploadError } from '../datasets';
 
 export const api = Router();
+api.use('/assistant', assistantApi);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024, files: 1 } });
 
 type Handler = (req: Request, res: Response) => unknown | Promise<unknown>;
@@ -36,6 +41,22 @@ function dashboards(): DashboardConfig[] {
 
 // ------------------------------------------------------------------ public
 api.get('/health', (_req, res) => res.json({ ok: true, time: nowIso() }));
+
+/** Public: facts for the AI privacy notice (which providers are actually configured). */
+api.get('/privacy', (_req, res) => {
+  const cfg = aiConfig();
+  const used = new Set<string>();
+  const features = new Map<string, Set<string>>();
+  for (const f of FEATURES) for (const c of candidates(f.id)) { used.add(c.provider); if (!features.has(c.provider)) features.set(c.provider, new Set()); features.get(c.provider)!.add(f.label.toLowerCase()); }
+  res.json({
+    company: getSettings().companyName,
+    providers: [...used].map((p) => ({ label: getProvider(p as never).label, features: [...features.get(p)!], docs: getProvider(p as never).docs })),
+    retentionDays: Number(cfg.aiRetentionDays) || 90,
+    attachments: cfg.aiAttachments === 'true',
+    voiceCalls: cfg.aiVoiceCalls !== 'false',
+    updated: nowIso(),
+  });
+});
 
 api.post('/auth/login', h((req, res) => {
   const email = str(req.body?.email, 200).toLowerCase();
@@ -80,47 +101,6 @@ api.post('/auth/password', requireAuth, h((req, res) => {
   db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(hashPassword(next), req.user!.id);
   audit(req.user!.email, 'auth.password-changed');
   res.json({ ok: true });
-}));
-
-// ------------------------------------------------------------------ AI assistant
-
-api.post('/assistant/chat', requireAuth, h(async (req, res) => {
-  const st = getSettings();
-  if (st.aiEnabled === 'false') return res.status(403).json({ error: 'The AI assistant has been turned off by an administrator.' });
-  if (!aiConfigured()) return res.status(503).json({ error: 'The AI assistant is not configured yet. The AI owner must add a chat provider key under Administration → AI providers.' });
-  const history = validateHistory(req.body?.messages);
-  if (typeof history === 'string') return res.status(400).json({ error: history });
-  const voice = req.body?.voice === true && st.aiVoiceEnabled !== 'false';
-  try {
-    checkSpend(req.user!.id, 'chat', { countQuestion: true });
-  } catch (e) {
-    if (e instanceof SpendLimited) {
-      recordUsage({ feature: 'chat', provider: 'none', model: 'none', userId: req.user!.id, status: 'limited', error: e.scope });
-      return res.status(429).json({ error: e.message });
-    }
-    throw e;
-  }
-  const question = history[history.length - 1].content;
-  audit(req.user!.email, voice ? 'ai.voice' : 'ai.chat', typeof req.body?.page === 'string' ? str(req.body.page, 40) : undefined, question.slice(0, 300));
-
-  const ac = new AbortController();
-  res.on('close', () => { if (!res.writableEnded) ac.abort(); });
-  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('X-Accel-Buffering', 'no');
-  res.flushHeaders();
-  const send = (e: object) => res.write(JSON.stringify(e) + '\n');
-  try {
-    for await (const ev of chat(req.user!, history, { voice, page: typeof req.body?.page === 'string' ? req.body.page : null, signal: ac.signal })) send(ev);
-  } catch (e) {
-    if (!ac.signal.aborted) {
-      const status = (e as { status?: number }).status;
-      console.error('[assistant] request failed', status ?? '', (e as Error).message);
-      if (e instanceof SpendLimited) send({ type: 'error', message: e.message });
-      else send({ type: 'error', message: status === 401 ? 'The AI service rejected the provider key. The AI owner must check it under Administration → AI providers.' : status === 429 ? 'The AI service is busy right now. Please try again in a moment.' : 'The AI service could not answer just now. Please try again.' });
-    }
-  }
-  res.end();
 }));
 
 // ------------------------------------------------------------------ data issues (assignees and data administrators)
@@ -456,6 +436,17 @@ admin.patch('/users/:id', requireCap('users'), h((req, res) => {
   audit(req.user!.email, 'user.update', u.email, `${active ? 'active' : 'disabled'}; ${describePerms(role, parsePermissions(pj))}`);
   res.json({ ok: true });
 }));
+
+/** Erasure: remove every AI record of a user (conversations, notes, attachments, pending actions, voice sessions; usage anonymised). */
+admin.delete('/users/:id/ai-data', requireCap('users'), (req, res) => {
+  const id = Number(req.params.id);
+  const u = db.prepare('SELECT email, role FROM users WHERE id = ?').get(id) as { email: string; role: string } | undefined;
+  if (!u) return res.status(404).json({ error: 'User not found.' });
+  if (!canManage(req.user!, u)) return res.status(403).json({ error: 'You cannot manage administrators.' });
+  eraseUserAiData(id);
+  audit(req.user!.email, 'ai.erase-user-data', u.email);
+  res.json({ ok: true });
+});
 
 admin.post('/users/:id/reset-password', requireCap('users'), h((req, res) => {
   const id = Number(req.params.id);

@@ -187,3 +187,57 @@ page was refused by the real API (HTTP 401) and never appeared in any response o
 adapters (phases 5/7); the full monitoring page (phase 8). Prices for providers other than Anthropic must be entered by the owner.
 
 **Needs a decision**: none new. Reminder — copy `HULUL_SECRETS_KEY` from Render to a safe place outside Render.
+
+### Phases 3–8 (done)
+**Phase 3 — data gateway, catalogue, screen reading, isolation**
+- `ai/gateway.ts`: allowlisted GET routes only, called with the person's own session; strict path checks (no `..`,
+  encodings, double slashes, unknown query keys), secret/IP redaction, 24 KB pages. Dashboard figures come from the
+  person's own `/api/modules/:id/data` response through the shared engines (`ai/dashboards.ts`).
+- `ai/catalogue.ts`: every table classified (reference / own / excluded) with reasons; a test fails on new tables.
+- `ai/tools.ts` + `client/assistant/screen.ts`: screen snapshot (dialogs first, tabs, KPIs, tables, chart series via
+  ECharts, form fields without sensitive inputs) summarised per turn and served by `read_current_screen`.
+- Tests: two users and four access profiles; path tricks; admin tools under the caller's own rights.
+
+**Phase 4 — chat, tools, calculators, pending actions, navigation**
+- Provider-neutral runner (`ai/runner.ts`) with adapters: Anthropic (SDK), OpenAI and xAI (Responses API), Gemini and
+  custom endpoints (Chat Completions); fallback before the first streamed text; usage per round.
+- Fixed safety core → versioned owner instructions → context (wrapped as data). Decimal calculators (`ai/calc.ts`).
+- Pending actions (`ai/actions.ts`): proposal card with diff → Confirm/Approve → the platform's own endpoint with the
+  person's session; no money actions (D6). `open_page` / `fill_form` / `app_map` (`ai/nav.ts`, `shared/appmap.ts`).
+- Chat UI: orb, SSE streaming, sources, chart cards, copy / regenerate / edit-and-resend, history with search /
+  rename / delete / export, notes, suggestions per page, Ctrl/⌘+K, English/Arabic UI (RTL), safe links, disclaimer.
+- Secret scrubber (`ai/safety.ts`) before providers and storage; page CSP (`ai/csp.ts`).
+
+**Phase 5 — files and knowledge base**: SQLite job queue + lease lock + worker; extraction (unpdf, mammoth, ExcelJS),
+chunking, embeddings (routed) + FTS5, hybrid search with document/page citations; chat attachments (off by D1) with
+image OCR through the chat provider's vision; Render Standard + 5 GB disk (D8).
+
+**Phase 6 — admin agent and owner instructions**: admin mode on admin pages (read tools under the admin's own rights,
+dashboard/setting/re-check proposals with Approve); instructions per surface with versions and restore.
+
+**Phase 7 — voice**: dictation and read-aloud on the routed provider with browser fallback and script-based native
+voices; live calls behind one contract (`ai/voice.ts` mints short-lived credentials — OpenAI WebRTC, xAI, Gemini Live,
+ElevenLabs, Deepgram, Inworld) and one browser transport per provider (`client/assistant/voice/*`) with shared PCM
+capture/playback and instant barge-in; read-only tools, max length, per-user limits, per-second usage, secret guard,
+transcripts saved to the conversation history; CSP connect-src limited to configured voice hosts.
+
+**Phase 8 — monitoring, settings, privacy, documentation**: monitoring tab, assistant settings, privacy notice
+(`/privacy`, generated from configured providers — needs legal approval), retention purge job, per-user AI-data
+erasure, operator guide (`docs/ai-operations.md`).
+
+**Tests (all phases)**: 123 unit/integration tests (`tests/ai.test.ts`, `tests/ai-assistant.test.ts`,
+`tests/voice-transports.test.ts` + existing), 26 assistant browser checks (`tests/e2e/assistant.cjs`), 81 platform
+browser checks — all passing.
+
+**Not done / limits**
+- No live call was made against a real provider (no keys in the build environment): every provider protocol is
+  implemented from its current documentation and tested against fakes; points marked "unconfirmed" in the docs
+  (Deepgram JWT subprotocol `bearer`, Gemini token body field casing, ElevenLabs agent overrides/tools shape) must be
+  verified with real keys — the AI page's Test connection and a first call will show it.
+- OCR of scanned PDFs in the knowledge base is not supported (text PDFs, Word, Excel); images are read only as chat
+  attachments, which are off (D1).
+- Public mode not built (D3). Multi-company isolation not applicable (single company, D10).
+- The platform still has no second approver / 2FA on payments; the assistant therefore cannot approve or pay (D6).
+
+**Needs a decision**: D4 disclaimer and D5 privacy-notice wording (drafts in place); whether to enable attachments
+(D1); prices for providers other than Anthropic.

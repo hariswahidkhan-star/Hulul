@@ -54,7 +54,8 @@ export function getKey(p: ProviderId): { key: string; baseUrl: string | null } |
       // Platform key changed or missing (e.g. database restored without HULUL_SECRETS_KEY): the key is unusable
       // until it is pasted again. Never let this break the rest of the platform.
       raiseAlert(`undecryptable:${p}`, 'critical', `The stored ${getProvider(p).label} key cannot be decrypted with the current platform key. Paste the key again.`);
-      return null;
+      const env = getProvider(p).envVar;
+      return env && process.env[env] ? { key: process.env[env]!, baseUrl: null } : null;
     }
   }
   const env = getProvider(p).envVar;
@@ -64,7 +65,7 @@ export function getKey(p: ProviderId): { key: string; baseUrl: string | null } |
 
 /** Providers with a usable key (stored, or the legacy environment variable). */
 export function configuredProviders(): ProviderId[] {
-  return PROVIDERS.filter((p) => (hasKey(p.id) ? keyReadable(p.id) : !!(p.envVar && process.env[p.envVar]))).map((p) => p.id);
+  return PROVIDERS.filter((p) => (hasKey(p.id) && keyReadable(p.id)) || !!(p.envVar && process.env[p.envVar])).map((p) => p.id);
 }
 
 export async function saveKey(p: ProviderId, rawKey: string, opts: { baseUrl?: string | null; label?: string | null }, user: string): Promise<KeyInfo> {
